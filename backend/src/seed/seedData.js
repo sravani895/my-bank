@@ -3,6 +3,7 @@ const { Customer } = require('../models/Customer')
 const { Account } = require('../models/Account')
 const { Transaction } = require('../models/Transaction')
 const { Beneficiary } = require('../models/Beneficiary')
+const { UpcomingTransaction } = require('../models/UpcomingTransaction')
 const { connectDatabase } = require('../config/db')
 
 const DEMO_CUSTOMERS = [
@@ -12,6 +13,12 @@ const DEMO_CUSTOMERS = [
     fullName: 'Aarav Sharma',
     email: 'aarav.sharma@example.com',
     status: 'Active',
+    persona: 'Salaried',
+    upcomingTransactions: [
+      { id: 'UP1001', accountNumber: '4092 8810 3471', title: 'Mutual Fund Monthly SIP', category: 'Investment', amount: 15000, dueDate: '2026-12-10', transactionType: 'DR' },
+      { id: 'UP1002', accountNumber: '4092 8810 3471', title: 'Electricity Bill AutoPay', category: 'Utilities', amount: 3450, dueDate: '2026-12-14', transactionType: 'DR' },
+      { id: 'UP1003', accountNumber: '4092 9904 1185', title: 'Client Retainer Settlement', category: 'Receivable', amount: 64500, dueDate: '2026-12-18', transactionType: 'CR' },
+    ],
     accounts: [
       {
         accountNumber: '4092 8810 3471',
@@ -75,6 +82,11 @@ const DEMO_CUSTOMERS = [
     fullName: 'Priya Nair',
     email: 'priya.nair@example.com',
     status: 'Active',
+    persona: 'Business',
+    upcomingTransactions: [
+      { id: 'UP2001', accountNumber: '5184 2209 7612', title: 'Studio Lease Auto-Debit', category: 'Rent', amount: 24000, dueDate: '2026-12-10', transactionType: 'DR' },
+      { id: 'UP2002', accountNumber: '5184 2209 7612', title: 'GST Quarterly Settlement', category: 'Tax', amount: 18500, dueDate: '2026-12-20', transactionType: 'DR' },
+    ],
     accounts: [
       {
         accountNumber: '5184 2209 7612',
@@ -124,6 +136,8 @@ const DEMO_CUSTOMERS = [
     fullName: 'Rohan Kulkarni',
     email: 'rohan.kulkarni@example.com',
     status: 'Inactive',
+    persona: 'Standard',
+    upcomingTransactions: [],
     accounts: [
       {
         accountNumber: '6201 4489 1023',
@@ -162,7 +176,27 @@ async function seedCustomers() {
         fullName: record.fullName,
         email: record.email,
         status: record.status,
+        persona: record.persona || 'Standard',
+        consentAccepted: true,
+        consentAcceptedAt: new Date(),
       })
+    } else if (!existingCustomer.persona || existingCustomer.persona === 'Standard') {
+      existingCustomer.persona = record.persona || 'Standard'
+      if (existingCustomer.consentAccepted === undefined) {
+        existingCustomer.consentAccepted = true
+        existingCustomer.consentAcceptedAt = new Date()
+      }
+      await existingCustomer.save()
+    }
+
+    for (const upcoming of record.upcomingTransactions || []) {
+      const existingUpcoming = await UpcomingTransaction.findOne({ id: upcoming.id })
+      if (!existingUpcoming) {
+        await UpcomingTransaction.create({
+          ...upcoming,
+          customerId: record.customerId,
+        })
+      }
     }
 
     for (const acc of record.accounts || []) {

@@ -1,12 +1,14 @@
 const { Account } = require('../models/Account')
 const { Transaction } = require('../models/Transaction')
 const { Beneficiary } = require('../models/Beneficiary')
-const { OtpChallenge } = require('../models/OtpChallenge')
 const { Transfer } = require('../models/Transfer')
 const {
   getHydratedAccounts,
   toSafeCustomerProfile,
 } = require('../utils/customerHydrator')
+const { logUserAction } = require('../utils/auditLogger')
+const { assertDestinationAccountActive } = require('../utils/accountStatus')
+const { verifyAndConsumeOtp } = require('../utils/otpVerification')
 
 async function completeFundTransfer(req, res, next) {
   try {
@@ -32,7 +34,9 @@ async function completeFundTransfer(req, res, next) {
       })
     }
 
-    const numericAmount = Math.round(Number(amount) * 100) / 100
+    const normalizedAmountRaw =
+      typeof amount === 'string' ? amount.replace(/,/g, '').trim() : amount
+    const numericAmount = Math.round(Number(normalizedAmountRaw) * 100) / 100
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({
         message: 'Transfer amount must be greater than zero.',
@@ -60,6 +64,14 @@ async function completeFundTransfer(req, res, next) {
     }
 
     if (sourceAccount.status !== 'Active') {
+      await logUserAction({
+        customerId: customer.customerId,
+        action: 'FUND_TRANSFER',
+        resource: `transfers/${sourceAccountNumber}`,
+        status: 'DENIED',
+        req,
+        details: 'Source account is inactive',
+      })
       return res.status(403).json({
         code: 'ACCOUNT_INACTIVE',
         message:
@@ -84,33 +96,39 @@ async function completeFundTransfer(req, res, next) {
       })
     }
 
-    if (transactionRef) {
-      const challenge = await OtpChallenge.findOne({
-        transactionRef: String(transactionRef).trim(),
-        email: customer.email,
+    const inactiveTargetError = await assertDestinationAccountActive(
+      destinationAccountNumber,
+      'transfer'
+    )
+    if (inactiveTargetError) {
+      await logUserAction({
+        customerId: customer.customerId,
+        action: 'FUND_TRANSFER',
+        resource: `transfers/${sourceAccountNumber}`,
+        status: 'DENIED',
+        req,
+        details: `Destination account ${destinationAccountNumber} is inactive`,
       })
-
-      if (!challenge || challenge.used) {
-        return res.status(400).json({
-          message: 'OTP challenge not found or already used.',
-        })
-      }
-
-      if (Date.now() > new Date(challenge.expiresAt).getTime()) {
-        return res.status(400).json({
-          message: 'OTP has expired. Please request a new OTP.',
-        })
-      }
-
-      if (challenge.otp !== trimmedOtp) {
-        return res.status(400).json({
-          message: 'Invalid OTP. The entered OTP does not match this transaction.',
-        })
-      }
-
-      challenge.used = true
-      await challenge.save()
+      return res.status(inactiveTargetError.statusCode).json({
+        code: inactiveTargetError.code,
+        message: inactiveTargetError.message,
+      })
     }
+
+    const otpError = await verifyAndConsumeOtp({
+      email: customer.email,
+      otp: trimmedOtp,
+      transactionRef,
+    })
+    if (otpError) {
+      return res.status(otpError.statusCode).json({
+        message: otpError.message,
+      })
+    }
+
+    const recipientAccount = await Account.findOne({
+      accountNumber: destinationAccountNumber,
+    })
 
     const today = new Date().toISOString().slice(0, 10)
     const txId = `TXN${Math.floor(10000 + Math.random() * 90000)}`
@@ -130,9 +148,6 @@ async function completeFundTransfer(req, res, next) {
     })
 
     let updatedBeneficiaryBalance = null
-    const recipientAccount = await Account.findOne({
-      accountNumber: destinationAccountNumber,
-    })
 
     if (recipientAccount && recipientAccount.status === 'Active') {
       recipientAccount.availableBalance =
@@ -171,6 +186,15 @@ async function completeFundTransfer(req, res, next) {
 
     const hydratedAccounts = await getHydratedAccounts(customer.customerId)
 
+    await logUserAction({
+      customerId: customer.customerId,
+      action: 'FUND_TRANSFER',
+      resource: `transfers/${txId}`,
+      status: 'SUCCESS',
+      req,
+      details: `${numericAmount} INR from ${sourceAccount.accountNumber} to ${beneficiary.destinationAccountNumber}`,
+    })
+
     return res.status(200).json({
       transactionId: txId,
       transactionDate: today,
@@ -202,6 +226,14 @@ async function getTransferHistory(req, res, next) {
       .sort({ createdAt: -1 })
       .limit(20)
       .lean()
+
+    await logUserAction({
+      customerId: req.customer.customerId,
+      action: 'VIEW_TRANSFER_HISTORY',
+      resource: 'transfers',
+      status: 'SUCCESS',
+      req,
+    })
 
     return res.status(200).json({
       customerId: req.customer.customerId,

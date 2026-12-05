@@ -34,6 +34,7 @@ async function getHydratedAccounts(customerId, existingAccounts = null) {
       destinationAccountNumber: beneficiary.destinationAccountNumber,
       beneficiaryName: beneficiary.beneficiaryName,
       bankName: beneficiary.bankName,
+      ifscCode: beneficiary.ifscCode || '',
     })
   }
 

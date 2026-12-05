@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import AccountDetails from './pages/AccountDetails'
@@ -6,11 +6,25 @@ import AccountSummary from './pages/AccountSummary'
 import Beneficiaries from './pages/Beneficiaries'
 import FundTransfer from './pages/FundTransfer'
 import Login from './pages/Login'
+import PublicBanking from './pages/PublicBanking'
+import Register from './pages/Register'
 import { clearSession, getStoredSession } from './services/authService'
 
 function App() {
   const [session, setSession] = useState(() => getStoredSession())
   const customer = session?.customer || null
+
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      clearSession()
+      setSession(null)
+    }
+
+    window.addEventListener('mybank:session-expired', handleSessionExpired)
+    return () => {
+      window.removeEventListener('mybank:session-expired', handleSessionExpired)
+    }
+  }, [])
 
   const handleLoginSuccess = (newSession) => {
     setSession(newSession)
@@ -40,6 +54,24 @@ function App() {
                 <Login onLoginSuccess={handleLoginSuccess} />
               )
             }
+          />
+          <Route
+            path="/register"
+            element={
+              customer ? (
+                <Navigate to="/account-summary" replace />
+              ) : (
+                <Register onLoginSuccess={handleLoginSuccess} />
+              )
+            }
+          />
+          <Route
+            path="/bank-info"
+            element={<PublicBanking customer={customer} />}
+          />
+          <Route
+            path="/privacy-policy"
+            element={<PublicBanking customer={customer} />}
           />
           <Route
             path="/account-summary"

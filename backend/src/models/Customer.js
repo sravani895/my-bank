@@ -30,6 +30,19 @@ const customerSchema = new mongoose.Schema(
       enum: ['Active', 'Inactive', 'Locked'],
       default: 'Active',
     },
+    persona: {
+      type: String,
+      enum: ['Salaried', 'Business', 'Student', 'Senior', 'Standard'],
+      default: 'Standard',
+    },
+    consentAccepted: {
+      type: Boolean,
+      default: true,
+    },
+    consentAcceptedAt: {
+      type: Date,
+      default: Date.now,
+    },
   },
   {
     timestamps: true,
@@ -42,6 +55,9 @@ customerSchema.methods.toSafeObject = function toSafeObject() {
     fullName: this.fullName,
     email: this.email,
     status: this.status,
+    persona: this.persona || 'Standard',
+    consentAccepted: Boolean(this.consentAccepted),
+    consentAcceptedAt: this.consentAcceptedAt || null,
   }
 }
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { AlertCircle, Eye, EyeOff, Landmark, Lock, User } from 'lucide-react'
 import {
   loginCustomer,
@@ -151,6 +151,20 @@ function Login({ onLoginSuccess }) {
             {isSubmitting ? 'Signing in...' : 'Login to MyBank'}
           </button>
         </form>
+
+        <div className="auth-footer-links">
+          <span>
+            New to MyBank?{' '}
+            <Link to="/register" className="inline-link">
+              Register &amp; Open Account
+            </Link>
+          </span>
+          <span>
+            <Link to="/bank-info" className="inline-link">
+              Bank Information &amp; Privacy Policy
+            </Link>
+          </span>
+        </div>
       </div>
     </section>
   )

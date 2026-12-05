@@ -15,7 +15,12 @@ import {
   requestTransferOtp,
   validateTransferFields,
 } from '../services/authService'
-import { formatCurrency, maskAccountNumber } from '../utils/formatters'
+import {
+  formatAmountInput,
+  formatCurrency,
+  maskAccountNumber,
+  parseAmountInput,
+} from '../utils/formatters'
 
 function FundTransfer({ customer, token, onCustomerUpdate }) {
   const [searchParams] = useSearchParams()
@@ -54,8 +59,7 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
           token,
         })
         if (isCancelled) return
-        const list = summary?.accounts || []
-        setAccounts(list)
+        setAccounts(summary?.accounts || [])
       } catch (err) {
         if (!isCancelled) {
           setFormError(err.message || 'Unable to load accounts.')
@@ -93,8 +97,20 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
     const nextSource = event.target.value
     setSourceAccountNumber(nextSource)
     setDestinationAccountNumber('')
-    setFieldErrors({})
     setFormError('')
+    const nextAccount = accounts.find((acc) => acc.accountNumber === nextSource)
+    const parsed = parseAmountInput(amount)
+    if (
+      nextAccount &&
+      !Number.isNaN(parsed) &&
+      parsed > nextAccount.availableBalance
+    ) {
+      setFieldErrors({
+        amount: 'Insufficient available balance in the selected account.',
+      })
+    } else {
+      setFieldErrors({})
+    }
   }
 
   const handleRequestOtp = async (event) => {
@@ -118,7 +134,11 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
     setIsSubmitting(true)
 
     try {
-      const challenge = await requestTransferOtp({ email: customer.email })
+      const challenge = await requestTransferOtp({
+        email: customer.email,
+        customerId: customer.customerId,
+        destinationAccountNumber: activeDestinationAccountNumber,
+      })
       setOtpChallenge(challenge)
       setEnteredOtp('')
       setOtpError('')
@@ -133,7 +153,11 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
     setOtpError('')
     setIsSubmitting(true)
     try {
-      const challenge = await requestTransferOtp({ email: customer.email })
+      const challenge = await requestTransferOtp({
+        email: customer.email,
+        customerId: customer.customerId,
+        destinationAccountNumber: activeDestinationAccountNumber,
+      })
       setOtpChallenge(challenge)
       setEnteredOtp('')
     } catch (err) {
@@ -164,6 +188,7 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
         enteredOtp,
         expectedOtp: otpChallenge?.otp,
         expiresAt: otpChallenge?.expiresAt,
+        transactionRef: otpChallenge?.transactionRef,
         token,
       })
 
@@ -218,7 +243,7 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
             Transfer Funds to Beneficiary
           </h1>
           <p className="account-meta">
-            Protected by Third-Party Email OTP Verification • {customer.email}
+            Protected by Email OTP Verification • {customer.email}
           </p>
         </div>
 
@@ -291,20 +316,6 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
                 )}
               </div>
             </div>
-
-            {typeof transferReceipt.updatedBeneficiaryBalance === 'number' && (
-              <div className="detail-card">
-                <div className="detail-label">
-                  Updated Beneficiary Balance (MyBank)
-                </div>
-                <div className="detail-value tx-credit">
-                  {formatCurrency(
-                    transferReceipt.updatedBeneficiaryBalance,
-                    transferReceipt.currency
-                  )}
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="transfer-actions-row">
@@ -352,7 +363,10 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
             <div className="summary-field">
               <span className="summary-field-label">Transfer Amount</span>
               <span className="summary-field-balance">
-                {formatCurrency(Number(amount), activeSourceAccount?.currency)}
+                {formatCurrency(
+                  parseAmountInput(amount),
+                  activeSourceAccount?.currency
+                )}
               </span>
             </div>
             <div className="summary-field">
@@ -361,7 +375,7 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
             </div>
           </div>
 
-          {otpChallenge.isSimulated && (
+          {otpChallenge.isSimulated ? (
             <div className="demo-box" style={{ marginTop: '1rem' }}>
               <div className="demo-box-header">
                 <span className="demo-box-title">
@@ -370,12 +384,44 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
                     aria-hidden="true"
                     style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }}
                   />
-                  Third-Party OTP Email Service (Simulated)
+                  OTP Email Preview ({otpChallenge.transactionRef})
                 </span>
               </div>
               <div className="demo-credentials">
                 <span>Email Sent To: {otpChallenge.email}</span>
                 <span>Generated OTP: {otpChallenge.otp}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="demo-box" style={{ marginTop: '1rem' }}>
+              <div className="demo-box-header">
+                <span className="demo-box-title">
+                  <Mail
+                    size={14}
+                    aria-hidden="true"
+                    style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }}
+                  />
+                  OTP Sent to Your Email ({otpChallenge.transactionRef})
+                </span>
+              </div>
+              <div className="demo-credentials">
+                <span>
+                  A 6-digit OTP has been emailed to <strong>{otpChallenge.email}</strong>.
+                  Please check your inbox to authorize this transfer.
+                </span>
+                {otpChallenge.previewUrl && (
+                  <span>
+                    Test Inbox:{' '}
+                    <a
+                      href={otpChallenge.previewUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-link"
+                    >
+                      Open Sent Email Preview
+                    </a>
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -528,6 +574,9 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
                   Destination Account:{' '}
                   {maskAccountNumber(selectedBeneficiary.destinationAccountNumber)} •{' '}
                   {selectedBeneficiary.bankName}
+                  {selectedBeneficiary.ifscCode
+                    ? ` • IFSC: ${selectedBeneficiary.ifscCode}`
+                    : ''}
                 </span>
               )}
               {fieldErrors.destinationAccountNumber && (
@@ -544,18 +593,37 @@ function FundTransfer({ customer, token, onCustomerUpdate }) {
               <input
                 id="transferAmount"
                 name="amount"
-                type="number"
-                min="1"
-                step="0.01"
+                type="text"
+                inputMode="decimal"
                 className={`form-input no-icon ${
                   fieldErrors.amount ? 'is-invalid' : ''
                 }`}
-                placeholder="Enter amount to transfer"
+                placeholder="e.g. 1,000 or 10,000"
                 value={amount}
                 onChange={(event) => {
-                  setAmount(event.target.value)
-                  if (fieldErrors.amount) {
+                  const nextValue = event.target.value
+                  if (!/^[\d,]*(\.\d{0,2})?$/.test(nextValue)) {
+                    return
+                  }
+                  setAmount(nextValue)
+                  const parsed = parseAmountInput(nextValue)
+                  if (
+                    activeSourceAccount &&
+                    !Number.isNaN(parsed) &&
+                    parsed > activeSourceAccount.availableBalance
+                  ) {
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      amount:
+                        'Insufficient available balance in the selected account.',
+                    }))
+                  } else if (fieldErrors.amount) {
                     setFieldErrors((prev) => ({ ...prev, amount: '' }))
+                  }
+                }}
+                onBlur={() => {
+                  if (amount && !Number.isNaN(parseAmountInput(amount))) {
+                    setAmount(formatAmountInput(amount))
                   }
                 }}
                 disabled={isSubmitting}

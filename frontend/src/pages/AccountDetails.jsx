@@ -27,6 +27,8 @@ function AccountDetails({ customer, token }) {
   const accountNumber = decodeURIComponent(rawAccountNumber || '')
 
   const [account, setAccount] = useState(null)
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -66,6 +68,39 @@ function AccountDetails({ customer, token }) {
   if (!customer) return null
 
   const transactions = account?.transactions || []
+
+  const handleFilterSubmit = async (event) => {
+    event.preventDefault()
+    setError('')
+    try {
+      const details = await getAccountDetails({
+        customerId: customer.customerId,
+        accountNumber,
+        from: fromDate,
+        to: toDate,
+        token,
+      })
+      setAccount(details)
+    } catch (err) {
+      setError(err.message || 'Unable to filter transactions.')
+    }
+  }
+
+  const handleResetFilter = async () => {
+    setFromDate('')
+    setToDate('')
+    setError('')
+    try {
+      const details = await getAccountDetails({
+        customerId: customer.customerId,
+        accountNumber,
+        token,
+      })
+      setAccount(details)
+    } catch (err) {
+      setError(err.message || 'Unable to reload transactions.')
+    }
+  }
 
   return (
     <section className="account-page" aria-labelledby="account-details-heading">
@@ -120,7 +155,7 @@ function AccountDetails({ customer, token }) {
                   className="btn-banner-link"
                 >
                   <Users size={15} aria-hidden="true" />
-                  <span>View All Beneficiaries</span>
+                  <span>Manage Beneficiaries</span>
                 </Link>
               </div>
             </div>
@@ -173,9 +208,48 @@ function AccountDetails({ customer, token }) {
               </div>
             </div>
 
+            <form className="date-filter-bar" onSubmit={handleFilterSubmit}>
+              <div className="date-filter-field">
+                <label htmlFor="detailsFromDate" className="form-label">
+                  From Date
+                </label>
+                <input
+                  id="detailsFromDate"
+                  type="date"
+                  className="form-input no-icon"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                />
+              </div>
+              <div className="date-filter-field">
+                <label htmlFor="detailsToDate" className="form-label">
+                  To Date
+                </label>
+                <input
+                  id="detailsToDate"
+                  type="date"
+                  className="form-input no-icon"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                />
+              </div>
+              <div className="date-filter-actions">
+                <button type="submit" className="btn-primary" style={{ width: 'auto' }}>
+                  Search Date Range
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleResetFilter}
+                >
+                  Reset
+                </button>
+              </div>
+            </form>
+
             {transactions.length === 0 ? (
               <div style={{ padding: '1.5rem', color: 'var(--text-muted)' }}>
-                No transactions available for this account.
+                No transactions available for the selected range.
               </div>
             ) : (
               <div className="transactions-table-wrap">

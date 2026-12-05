@@ -20,3 +20,24 @@ export function maskAccountNumber(accountNumber) {
     return digitsSeen <= maskCount ? 'X' : digit
   })
 }
+
+export function parseAmountInput(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : Number.NaN
+  }
+  const cleaned = String(value ?? '').replace(/,/g, '').trim()
+  if (!cleaned || !/^\d+(\.\d{1,2})?$/.test(cleaned)) {
+    return Number.NaN
+  }
+  return Number(cleaned)
+}
+
+export function formatAmountInput(value) {
+  const numeric = parseAmountInput(value)
+  if (Number.isNaN(numeric)) return String(value ?? '')
+  const hasDecimal = String(value ?? '').includes('.')
+  const [, decimalPart = ''] = String(value ?? '').replace(/,/g, '').split('.')
+  const intPart = Math.trunc(numeric)
+  const formattedInt = new Intl.NumberFormat('en-IN').format(intPart)
+  return hasDecimal ? `${formattedInt}.${decimalPart}` : formattedInt
+}

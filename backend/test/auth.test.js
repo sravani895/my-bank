@@ -7,6 +7,7 @@ const { createApp } = require('../src/app')
 const { Customer } = require('../src/models/Customer')
 const { Account } = require('../src/models/Account')
 const { Beneficiary } = require('../src/models/Beneficiary')
+const { AuditLog } = require('../src/models/AuditLog')
 
 function buildMockCustomer(overrides = {}) {
   const base = {
@@ -74,6 +75,7 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
   beforeEach(() => {
     mock.restoreAll()
     mock.method(Beneficiary, 'find', async () => [])
+    mock.method(AuditLog, 'create', async () => ({}))
   })
 
   function mockCustomerAndAccounts(customerDoc, accountDocs) {
@@ -196,6 +198,7 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
 
     mock.restoreAll()
     mock.method(Beneficiary, 'find', async () => [])
+    mock.method(AuditLog, 'create', async () => ({}))
     mockCustomerAndAccounts(buildMockCustomer({ status: 'Inactive' }), [
       buildMockAccount(),
     ])

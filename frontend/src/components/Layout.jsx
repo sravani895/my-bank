@@ -14,34 +14,63 @@ function Layout({ customer, onLogout, children }) {
               <span>MyBank</span>
             </Link>
 
-            {customer && (
-              <nav className="header-nav" aria-label="Main navigation">
-                <NavLink
-                  to="/account-summary"
-                  className={({ isActive }) =>
-                    `nav-link ${isActive ? 'is-active' : ''}`
-                  }
-                >
-                  Account Summary
-                </NavLink>
-                <NavLink
-                  to="/beneficiaries"
-                  className={({ isActive }) =>
-                    `nav-link ${isActive ? 'is-active' : ''}`
-                  }
-                >
-                  Beneficiaries
-                </NavLink>
-                <NavLink
-                  to="/fund-transfer"
-                  className={({ isActive }) =>
-                    `nav-link ${isActive ? 'is-active' : ''}`
-                  }
-                >
-                  Fund Transfer
-                </NavLink>
-              </nav>
-            )}
+            <nav className="header-nav" aria-label="Main navigation">
+              {customer ? (
+                <>
+                  <NavLink
+                    to="/account-summary"
+                    className={({ isActive }) =>
+                      `nav-link ${isActive ? 'is-active' : ''}`
+                    }
+                  >
+                    Account Summary
+                  </NavLink>
+                  <NavLink
+                    to="/beneficiaries"
+                    className={({ isActive }) =>
+                      `nav-link ${isActive ? 'is-active' : ''}`
+                    }
+                  >
+                    Beneficiaries
+                  </NavLink>
+                  <NavLink
+                    to="/fund-transfer"
+                    className={({ isActive }) =>
+                      `nav-link ${isActive ? 'is-active' : ''}`
+                    }
+                  >
+                    Fund Transfer
+                  </NavLink>
+                </>
+              ) : (
+                <>
+                  <NavLink
+                    to="/login"
+                    className={({ isActive }) =>
+                      `nav-link ${isActive ? 'is-active' : ''}`
+                    }
+                  >
+                    Login
+                  </NavLink>
+                  <NavLink
+                    to="/register"
+                    className={({ isActive }) =>
+                      `nav-link ${isActive ? 'is-active' : ''}`
+                    }
+                  >
+                    Register
+                  </NavLink>
+                </>
+              )}
+              <NavLink
+                to="/bank-info"
+                className={({ isActive }) =>
+                  `nav-link ${isActive ? 'is-active' : ''}`
+                }
+              >
+                Bank Info &amp; Privacy
+              </NavLink>
+            </nav>
           </div>
 
           <div className="header-actions">
@@ -71,7 +100,13 @@ function Layout({ customer, onLogout, children }) {
       <main className="app-main">{children}</main>
 
       <footer className="app-footer">
-        © {new Date().getFullYear()} MyBank Financial Services. All rights reserved.
+        <span>
+          © {new Date().getFullYear()} MyBank Financial Services. All rights reserved.
+        </span>
+        {' • '}
+        <Link to="/privacy-policy" className="inline-link">
+          Privacy Policy
+        </Link>
       </footer>
     </div>
   )

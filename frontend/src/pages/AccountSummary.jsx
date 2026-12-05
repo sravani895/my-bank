@@ -3,8 +3,12 @@ import { Link } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
   CreditCard,
+  Eye,
+  EyeOff,
+  Sparkles,
   Wallet,
 } from 'lucide-react'
 import { getAccountSummary } from '../services/authService'
@@ -39,6 +43,16 @@ function AccountSummary({ customer, token }) {
   )
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
+  const [revealedAccounts, setRevealedAccounts] = useState({})
+
+  const toggleRevealAccount = (event, accountNumber) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setRevealedAccounts((prev) => ({
+      ...prev,
+      [accountNumber]: !prev[accountNumber],
+    }))
+  }
 
   useEffect(() => {
     if (!customer?.customerId) return
@@ -76,6 +90,10 @@ function AccountSummary({ customer, token }) {
   if (!customer) return null
 
   const accounts = summary?.accounts || []
+  const upcomingTransactions = summary?.upcomingTransactions || []
+  const personalizedProducts = summary?.personalizedProducts || []
+  const persona = summary?.persona || customer.persona || 'Standard'
+
   const totalBalance = accounts.reduce(
     (sum, acc) => sum + Number(acc.availableBalance || 0),
     0
@@ -85,7 +103,9 @@ function AccountSummary({ customer, token }) {
     <section className="account-page" aria-labelledby="account-summary-heading">
       <div className="account-banner">
         <div>
-          <span className="banner-kicker">Account Summary</span>
+          <span className="banner-kicker">
+            Personalized Dashboard • {persona} Profile
+          </span>
           <h1 id="account-summary-heading" className="account-greeting">
             Welcome back, {summary?.fullName || customer.fullName}
           </h1>
@@ -114,8 +134,7 @@ function AccountSummary({ customer, token }) {
         <div>
           <h2 className="section-title">Your Accounts Summary</h2>
           <p className="section-subtitle">
-            Click any account below to view full account details and the last 10
-            transactions
+            Click any account below to view full account details and transactions
           </p>
         </div>
       </div>
@@ -164,9 +183,36 @@ function AccountSummary({ customer, token }) {
 
                   <div className="summary-field">
                     <span className="summary-field-label">Account Number</span>
-                    <span className="summary-field-value mono">
+                    <span className="summary-field-value mono account-number-row">
                       <CreditCard size={14} aria-hidden="true" />
-                      {maskAccountNumber(account.accountNumber)}
+                      <span>
+                        {revealedAccounts[account.accountNumber]
+                          ? account.accountNumber
+                          : maskAccountNumber(account.accountNumber)}
+                      </span>
+                      <button
+                        type="button"
+                        className="account-eye-toggle"
+                        onClick={(event) =>
+                          toggleRevealAccount(event, account.accountNumber)
+                        }
+                        aria-label={
+                          revealedAccounts[account.accountNumber]
+                            ? 'Hide full account number'
+                            : 'Show full account number'
+                        }
+                        title={
+                          revealedAccounts[account.accountNumber]
+                            ? 'Hide full account number'
+                            : 'Show full account number'
+                        }
+                      >
+                        {revealedAccounts[account.accountNumber] ? (
+                          <EyeOff size={15} aria-hidden="true" />
+                        ) : (
+                          <Eye size={15} aria-hidden="true" />
+                        )}
+                      </button>
                     </span>
                   </div>
 
@@ -187,6 +233,87 @@ function AccountSummary({ customer, token }) {
           })}
         </div>
       )}
+
+      <div className="dashboard-split-grid">
+        <div className="transactions-card">
+          <div className="transactions-header">
+            <div>
+              <h2 className="transactions-title">
+                <CalendarClock
+                  size={18}
+                  aria-hidden="true"
+                  style={{ verticalAlign: 'text-bottom', marginRight: '0.45rem' }}
+                />
+                Upcoming Transaction Summary
+              </h2>
+              <p className="section-subtitle">
+                Scheduled bills, SIPs, and expected settlements
+              </p>
+            </div>
+          </div>
+
+          {upcomingTransactions.length === 0 ? (
+            <div style={{ padding: '1.25rem', color: 'var(--text-muted)' }}>
+              No upcoming scheduled transactions found.
+            </div>
+          ) : (
+            <div className="upcoming-list">
+              {upcomingTransactions.map((item) => {
+                const isCredit = item.transactionType === 'CR'
+                return (
+                  <div key={item.id} className="upcoming-row">
+                    <div>
+                      <div className="upcoming-title">{item.title}</div>
+                      <div className="upcoming-meta">
+                        {item.category} • {maskAccountNumber(item.accountNumber)} • Due{' '}
+                        {item.dueDate}
+                      </div>
+                    </div>
+                    <div className={isCredit ? 'tx-credit' : 'tx-debit'}>
+                      {isCredit ? '+' : '-'}
+                      {formatCurrency(item.amount, 'INR')}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="transactions-card">
+          <div className="transactions-header">
+            <div>
+              <h2 className="transactions-title">
+                <Sparkles
+                  size={18}
+                  aria-hidden="true"
+                  style={{ verticalAlign: 'text-bottom', marginRight: '0.45rem' }}
+                />
+                Personalized Products ({persona})
+              </h2>
+              <p className="section-subtitle">
+                Curated offers tailored to your customer profile
+              </p>
+            </div>
+          </div>
+
+          {personalizedProducts.length === 0 ? (
+            <div style={{ padding: '1.25rem', color: 'var(--text-muted)' }}>
+              No personalized recommendations available right now.
+            </div>
+          ) : (
+            <div className="products-list">
+              {personalizedProducts.map((product) => (
+                <div key={product.id} className="product-item">
+                  <span className="product-category-pill">{product.category}</span>
+                  <div className="product-name">{product.name}</div>
+                  <p className="product-highlight">{product.highlight}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </section>
   )
 }

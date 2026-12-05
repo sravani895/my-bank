@@ -35,6 +35,12 @@ const beneficiarySchema = new mongoose.Schema(
       default: 'MyBank',
       trim: true,
     },
+    ifscCode: {
+      type: String,
+      default: '',
+      trim: true,
+      uppercase: true,
+    },
   },
   {
     timestamps: true,

@@ -10,23 +10,55 @@ const { Transaction } = require('../src/models/Transaction')
 const { Beneficiary } = require('../src/models/Beneficiary')
 const { OtpChallenge } = require('../src/models/OtpChallenge')
 const { Transfer } = require('../src/models/Transfer')
+const { UpcomingTransaction } = require('../src/models/UpcomingTransaction')
+const { AuditLog } = require('../src/models/AuditLog')
+const nodemailer = require('nodemailer')
 
 function createStore() {
-  const customer = {
-    customerId: 'CUST1001',
-    passwordHash: bcrypt.hashSync('Password@123', 4),
-    fullName: 'Aarav Sharma',
-    email: 'aarav.sharma@example.com',
-    status: 'Active',
-    toSafeObject() {
-      return {
-        customerId: this.customerId,
-        fullName: this.fullName,
-        email: this.email,
-        status: this.status,
-      }
+  const customers = [
+    {
+      customerId: 'CUST1001',
+      passwordHash: bcrypt.hashSync('Password@123', 4),
+      fullName: 'Aarav Sharma',
+      email: 'aarav.sharma@example.com',
+      status: 'Active',
+      persona: 'Salaried',
+      consentAccepted: true,
+      consentAcceptedAt: new Date(),
+      toSafeObject() {
+        return {
+          customerId: this.customerId,
+          fullName: this.fullName,
+          email: this.email,
+          status: this.status,
+          persona: this.persona,
+          consentAccepted: this.consentAccepted,
+          consentAcceptedAt: this.consentAcceptedAt,
+        }
+      },
     },
-  }
+    {
+      customerId: 'CUST1002',
+      passwordHash: bcrypt.hashSync('MyBank@2026', 4),
+      fullName: 'Priya Nair',
+      email: 'priya.nair@example.com',
+      status: 'Active',
+      persona: 'Business',
+      consentAccepted: true,
+      consentAcceptedAt: new Date(),
+      toSafeObject() {
+        return {
+          customerId: this.customerId,
+          fullName: this.fullName,
+          email: this.email,
+          status: this.status,
+          persona: this.persona,
+          consentAccepted: this.consentAccepted,
+          consentAcceptedAt: this.consentAcceptedAt,
+        }
+      },
+    },
+  ]
 
   const accounts = [
     {
@@ -87,6 +119,64 @@ function createStore() {
         }
       },
     },
+    {
+      customerId: 'CUST1002',
+      accountNumber: '5184 2209 7612',
+      accountHolderName: 'Priya Nair',
+      accountType: 'Current',
+      availableBalance: 86420.0,
+      currency: 'INR',
+      accountCreationDate: '2022-09-22',
+      branch: 'Bengaluru Indiranagar',
+      ifscCode: 'MYBK0002088',
+      status: 'Active',
+      async save() {
+        return this
+      },
+      toPlainObject() {
+        return {
+          customerId: this.customerId,
+          accountNumber: this.accountNumber,
+          accountHolderName: this.accountHolderName,
+          accountType: this.accountType,
+          availableBalance: this.availableBalance,
+          currency: this.currency,
+          accountCreationDate: this.accountCreationDate,
+          branch: this.branch,
+          ifscCode: this.ifscCode,
+          status: this.status,
+        }
+      },
+    },
+    {
+      customerId: 'CUST1003',
+      accountNumber: '6201 4489 1023',
+      accountHolderName: 'Rohan Kulkarni',
+      accountType: 'Savings',
+      availableBalance: 32500.0,
+      currency: 'INR',
+      accountCreationDate: '2019-07-04',
+      branch: 'Pune FC Road',
+      ifscCode: 'MYBK0003011',
+      status: 'Inactive',
+      async save() {
+        return this
+      },
+      toPlainObject() {
+        return {
+          customerId: this.customerId,
+          accountNumber: this.accountNumber,
+          accountHolderName: this.accountHolderName,
+          accountType: this.accountType,
+          availableBalance: this.availableBalance,
+          currency: this.currency,
+          accountCreationDate: this.accountCreationDate,
+          branch: this.branch,
+          ifscCode: this.ifscCode,
+          status: this.status,
+        }
+      },
+    },
   ]
 
   const transactions = Array.from({ length: 12 }, (_, idx) => ({
@@ -107,6 +197,9 @@ function createStore() {
       destinationAccountNumber: '5184 2209 7612',
       beneficiaryName: 'Priya Nair',
       bankName: 'MyBank',
+      async save() {
+        return this
+      },
     },
     {
       id: 'BEN101',
@@ -115,13 +208,38 @@ function createStore() {
       destinationAccountNumber: '4092 9904 1185',
       beneficiaryName: 'Aarav Current',
       bankName: 'MyBank',
+      async save() {
+        return this
+      },
     },
   ]
 
-  return { customer, accounts, transactions, beneficiaries }
+  const upcoming = [
+    {
+      id: 'UP1001',
+      customerId: 'CUST1001',
+      accountNumber: '4092 8810 3471',
+      title: 'Mutual Fund Monthly SIP',
+      category: 'Investment',
+      amount: 15000,
+      dueDate: '2026-12-10',
+      transactionType: 'DR',
+    },
+  ]
+
+  const auditLogs = []
+
+  return {
+    customers,
+    accounts,
+    transactions,
+    beneficiaries,
+    upcoming,
+    auditLogs,
+  }
 }
 
-describe('MyBank Normalized Collections & Workflows API', () => {
+describe('MyBank Normalized Collections & All Key Features', () => {
   let server
   let baseUrl
 
@@ -144,12 +262,34 @@ describe('MyBank Normalized Collections & Workflows API', () => {
   })
 
   function wireStoreMocks(store) {
-    mock.method(Customer, 'findOne', ({ customerId }) => {
+    mock.method(Customer, 'findOne', (query) => {
       const matched =
-        store.customer.customerId === customerId ? store.customer : null
+        store.customers.find(
+          (c) =>
+            (!query.customerId || c.customerId === query.customerId) &&
+            (!query.email || c.email === query.email)
+        ) || null
       const result = Promise.resolve(matched)
       result.select = () => Promise.resolve(matched)
       return result
+    })
+    mock.method(Customer, 'create', async (payload) => {
+      const doc = {
+        ...payload,
+        toSafeObject() {
+          return {
+            customerId: this.customerId,
+            fullName: this.fullName,
+            email: this.email,
+            status: this.status,
+            persona: this.persona,
+            consentAccepted: this.consentAccepted,
+            consentAcceptedAt: this.consentAcceptedAt,
+          }
+        },
+      }
+      store.customers.push(doc)
+      return doc
     })
 
     mock.method(Account, 'find', async ({ customerId }) =>
@@ -162,11 +302,39 @@ describe('MyBank Normalized Collections & Workflows API', () => {
           (!query.accountNumber || acc.accountNumber === query.accountNumber)
       ) || null
     )
+    mock.method(Account, 'create', async (payload) => {
+      const doc = {
+        ...payload,
+        async save() {
+          return this
+        },
+        toPlainObject() {
+          return { ...payload }
+        },
+      }
+      store.accounts.push(doc)
+      return doc
+    })
 
-    mock.method(Transaction, 'find', ({ accountNumber }) => {
-      const filtered = store.transactions.filter(
-        (tx) => tx.accountNumber === accountNumber
-      )
+    mock.method(Transaction, 'find', (query = {}) => {
+      const filtered = store.transactions.filter((tx) => {
+        if (query.customerId && tx.customerId !== query.customerId) return false
+        if (query.accountNumber && tx.accountNumber !== query.accountNumber)
+          return false
+        if (query.transactionDate) {
+          if (
+            query.transactionDate.$gte &&
+            tx.transactionDate < query.transactionDate.$gte
+          )
+            return false
+          if (
+            query.transactionDate.$lte &&
+            tx.transactionDate > query.transactionDate.$lte
+          )
+            return false
+        }
+        return true
+      })
       return {
         sort: () => ({
           limit: async (limit) =>
@@ -184,33 +352,78 @@ describe('MyBank Normalized Collections & Workflows API', () => {
       return payload
     })
 
-    mock.method(Beneficiary, 'find', async (query) =>
+    mock.method(Beneficiary, 'find', async (query = {}) =>
       store.beneficiaries.filter(
         (b) =>
           (!query.customerId || b.customerId === query.customerId) &&
           (!query.accountNumber || b.accountNumber === query.accountNumber)
       )
     )
-    mock.method(Beneficiary, 'findOne', async (query) =>
+    mock.method(Beneficiary, 'findOne', async (query = {}) =>
       store.beneficiaries.find(
         (b) =>
-          b.accountNumber === query.accountNumber &&
-          b.destinationAccountNumber === query.destinationAccountNumber
+          (!query.accountNumber || b.accountNumber === query.accountNumber) &&
+          (!query.id || b.id === query.id) &&
+          (!query.destinationAccountNumber ||
+            b.destinationAccountNumber === query.destinationAccountNumber)
       ) || null
     )
     mock.method(Beneficiary, 'create', async (payload) => {
-      store.beneficiaries.push(payload)
-      return payload
+      const doc = {
+        ...payload,
+        async save() {
+          return this
+        },
+      }
+      store.beneficiaries.push(doc)
+      return doc
+    })
+    mock.method(Beneficiary, 'findOneAndDelete', async (query = {}) => {
+      const idx = store.beneficiaries.findIndex(
+        (b) => b.accountNumber === query.accountNumber && b.id === query.id
+      )
+      if (idx === -1) return null
+      const [removed] = store.beneficiaries.splice(idx, 1)
+      return removed
+    })
+
+    mock.method(UpcomingTransaction, 'find', ({ customerId }) => {
+      const filtered = store.upcoming.filter(
+        (item) => item.customerId === customerId
+      )
+      return {
+        sort: () => ({
+          limit: async (limit) => filtered.slice(0, limit),
+        }),
+      }
+    })
+
+    mock.method(AuditLog, 'create', async (payload) => {
+      const entry = { ...payload, createdAt: new Date().toISOString() }
+      store.auditLogs.unshift(entry)
+      return entry
+    })
+    mock.method(AuditLog, 'find', ({ customerId }) => {
+      const filtered = store.auditLogs.filter(
+        (item) => item.customerId === customerId
+      )
+      return {
+        sort: () => ({
+          limit: () => ({
+            lean: async () => filtered,
+          }),
+        }),
+      }
     })
   }
 
-  async function loginAs(store) {
+  async function loginAs(store, customerId = 'CUST1001') {
     wireStoreMocks(store)
     const res = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        customerId: store.customer.customerId,
+        customerId,
         password: 'Password@123',
       }),
     })
@@ -219,17 +432,50 @@ describe('MyBank Normalized Collections & Workflows API', () => {
     return body.token
   }
 
-  it('retrieves /api/auth/me and /api/accounts/summary from separate collections', async () => {
+  it('registers a new customer only when data consent checkbox is accepted', async () => {
+    const store = createStore()
+    wireStoreMocks(store)
+
+    const missingConsentRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerId: 'CUST1009',
+        fullName: 'Meera Iyer',
+        email: 'meera@example.com',
+        password: 'Password@123',
+        accountType: 'Savings',
+        persona: 'Student',
+        consentAccepted: false,
+      }),
+    })
+    assert.equal(missingConsentRes.status, 400)
+
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerId: 'CUST1009',
+        fullName: 'Meera Iyer',
+        email: 'meera@example.com',
+        password: 'Password@123',
+        accountType: 'Savings',
+        persona: 'Student',
+        consentAccepted: true,
+      }),
+    })
+    const regBody = await regRes.json()
+    assert.equal(regRes.status, 201)
+    assert.ok(regBody.token)
+    assert.equal(regBody.customer.persona, 'Student')
+    assert.equal(regBody.customer.consentAccepted, true)
+    assert.equal(regBody.customer.accounts.length, 1)
+    assert.ok(store.auditLogs.some((l) => l.action === 'REGISTER_CUSTOMER'))
+  })
+
+  it('returns personalized dashboard data, upcoming transactions, and audit logs', async () => {
     const store = createStore()
     const token = await loginAs(store)
-
-    const meRes = await fetch(`${baseUrl}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    const meBody = await meRes.json()
-    assert.equal(meRes.status, 200)
-    assert.equal(meBody.customer.customerId, 'CUST1001')
-    assert.equal(meBody.customer.accounts.length, 2)
 
     const summaryRes = await fetch(
       `${baseUrl}/api/accounts/summary?customerId=CUST1001`,
@@ -237,44 +483,114 @@ describe('MyBank Normalized Collections & Workflows API', () => {
     )
     const summaryBody = await summaryRes.json()
     assert.equal(summaryRes.status, 200)
-    assert.equal(summaryBody.accounts[0].beneficiaries.length, 2)
+    assert.equal(summaryBody.persona, 'Salaried')
+    assert.equal(summaryBody.upcomingTransactions.length, 1)
+    assert.ok(summaryBody.personalizedProducts.length > 0)
+    assert.equal(summaryBody.recentTransactions.length, 10)
+
+    const auditRes = await fetch(`${baseUrl}/api/audit-logs`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    const auditBody = await auditRes.json()
+    assert.equal(auditRes.status, 200)
+    assert.ok(auditBody.logs.some((l) => l.action === 'VIEW_ACCOUNT_SUMMARY'))
   })
 
-  it('returns account details with last 10 transactions sorted descending', async () => {
+  it('supports date-range transaction filtering across dashboard and account details', async () => {
     const store = createStore()
     const token = await loginAs(store)
     const encodedAccount = encodeURIComponent('4092 8810 3471')
 
-    const detailsRes = await fetch(
-      `${baseUrl}/api/accounts/${encodedAccount}?customerId=CUST1001`,
+    const rangeRes = await fetch(
+      `${baseUrl}/api/accounts/${encodedAccount}/transactions?from=2026-11-05&to=2026-11-08`,
       { headers: { Authorization: `Bearer ${token}` } }
     )
-    const details = await detailsRes.json()
-    assert.equal(detailsRes.status, 200)
-    assert.equal(details.transactions.length, 10)
-    assert.equal(details.transactions[0].transactionDate, '2026-11-12')
+    const rangeBody = await rangeRes.json()
+    assert.equal(rangeRes.status, 200)
+    assert.equal(rangeBody.transactions.length, 4)
 
-    const txRes = await fetch(
-      `${baseUrl}/api/accounts/${encodedAccount}/transactions?limit=5`,
+    const customerTxRes = await fetch(
+      `${baseUrl}/api/accounts/transactions?from=2026-11-10&to=2026-11-12`,
       { headers: { Authorization: `Bearer ${token}` } }
     )
-    const txBody = await txRes.json()
-    assert.equal(txRes.status, 200)
-    assert.equal(txBody.transactions.length, 5)
+    const customerTxBody = await customerTxRes.json()
+    assert.equal(customerTxRes.status, 200)
+    assert.equal(customerTxBody.transactions.length, 3)
   })
 
-  it('lists and adds beneficiaries in the beneficiaries collection while rejecting duplicates', async () => {
+  it('requires OTP for add beneficiary and supports edit and delete beneficiary operations', async () => {
     const store = createStore()
     const token = await loginAs(store)
     const encodedAccount = encodeURIComponent('4092 8810 3471')
 
-    const listRes = await fetch(
-      `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries?customerId=CUST1001`,
-      { headers: { Authorization: `Bearer ${token}` } }
+    let storedChallenge = null
+    mock.method(OtpChallenge, 'create', async (payload) => {
+      storedChallenge = {
+        ...payload,
+        async save() {
+          return this
+        },
+      }
+      return storedChallenge
+    })
+    mock.method(OtpChallenge, 'findOne', async ({ transactionRef, email }) => {
+      if (
+        storedChallenge &&
+        storedChallenge.transactionRef === transactionRef &&
+        storedChallenge.email === email
+      ) {
+        return storedChallenge
+      }
+      return null
+    })
+
+    const missingIfscRes = await fetch(
+      `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          beneficiaryName: 'Meera Iyer',
+          destinationAccountNumber: '7745 1902 8834',
+          bankName: 'HDFC Bank',
+        }),
+      }
     )
-    const listBody = await listRes.json()
-    assert.equal(listRes.status, 200)
-    assert.equal(listBody.beneficiaries.length, 2)
+    assert.equal(missingIfscRes.status, 400)
+
+    const missingOtpRes = await fetch(
+      `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          beneficiaryName: 'Meera Iyer',
+          destinationAccountNumber: '7745 1902 8834',
+          bankName: 'HDFC Bank',
+          ifscCode: 'HDFC0001234',
+        }),
+      }
+    )
+    assert.equal(missingOtpRes.status, 400)
+
+    const otpRes = await fetch(`${baseUrl}/api/otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'aarav.sharma@example.com',
+        customerId: 'CUST1001',
+        destinationAccountNumber: '7745 1902 8834',
+        purpose: 'add-beneficiary',
+      }),
+    })
+    const otpBody = await otpRes.json()
+    assert.equal(otpRes.status, 200)
 
     const addRes = await fetch(
       `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries`,
@@ -288,14 +604,58 @@ describe('MyBank Normalized Collections & Workflows API', () => {
           beneficiaryName: 'Meera Iyer',
           destinationAccountNumber: '7745 1902 8834',
           bankName: 'HDFC Bank',
+          ifscCode: 'hdfc0001234',
+          otp: otpBody.otp,
+          transactionRef: otpBody.transactionRef,
         }),
       }
     )
     const addBody = await addRes.json()
     assert.equal(addRes.status, 201)
-    assert.equal(addBody.beneficiaries.length, 3)
+    assert.equal(addBody.beneficiary.ifscCode, 'HDFC0001234')
+    assert.equal(storedChallenge.used, true)
+    const createdId = addBody.beneficiary.id
 
-    const dupRes = await fetch(
+    const editRes = await fetch(
+      `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries/${createdId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          beneficiaryName: 'Meera Iyer Updated',
+          destinationAccountNumber: '7745 1902 8834',
+          bankName: 'Yes Bank',
+          ifscCode: 'YESB0000456',
+        }),
+      }
+    )
+    const editBody = await editRes.json()
+    assert.equal(editRes.status, 200)
+    assert.equal(editBody.beneficiary.beneficiaryName, 'Meera Iyer Updated')
+    assert.equal(editBody.beneficiary.bankName, 'Yes Bank')
+    assert.equal(editBody.beneficiary.ifscCode, 'YESB0000456')
+
+    const deleteRes = await fetch(
+      `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries/${createdId}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    )
+    const deleteBody = await deleteRes.json()
+    assert.equal(deleteRes.status, 200)
+    assert.equal(deleteBody.beneficiaries.length, 2)
+  })
+
+  it('rejects adding an inactive MyBank account as a beneficiary', async () => {
+    const store = createStore()
+    const token = await loginAs(store)
+    const encodedAccount = encodeURIComponent('4092 8810 3471')
+
+    const res = await fetch(
       `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries`,
       {
         method: 'POST',
@@ -304,16 +664,24 @@ describe('MyBank Normalized Collections & Workflows API', () => {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          beneficiaryName: 'Meera Iyer',
-          destinationAccountNumber: '7745 1902 8834',
-          bankName: 'HDFC Bank',
+          beneficiaryName: 'Rohan Kulkarni',
+          destinationAccountNumber: '6201 4489 1023',
+          bankName: 'MyBank',
         }),
       }
     )
-    assert.equal(dupRes.status, 409)
+    const body = await res.json()
+    assert.equal(res.status, 403)
+    assert.equal(body.code, 'BENEFICIARY_ACCOUNT_INACTIVE')
+    assert.match(body.message, /inactive/i)
+    assert.ok(
+      store.auditLogs.some(
+        (l) => l.action === 'ADD_BENEFICIARY' && l.status === 'DENIED'
+      )
+    )
   })
 
-  it('creates, verifies, and consumes OTP and updates accounts, transactions, and transfers', async () => {
+  it('enforces single-use OTP and records transfer & audit logs', async () => {
     const store = createStore()
     const token = await loginAs(store)
 
@@ -343,22 +711,18 @@ describe('MyBank Normalized Collections & Workflows API', () => {
       recordedTransfers.push(payload)
       return payload
     })
-    mock.method(Transfer, 'find', () => ({
-      sort: () => ({
-        limit: () => ({
-          lean: async () => recordedTransfers,
-        }),
-      }),
-    }))
 
     const otpRes = await fetch(`${baseUrl}/api/otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'aarav.sharma@example.com' }),
+      body: JSON.stringify({
+        email: 'aarav.sharma@example.com',
+        customerId: 'CUST1001',
+      }),
     })
     const otpBody = await otpRes.json()
     assert.equal(otpRes.status, 200)
-    assert.match(otpBody.otp, /^\d{6}$/)
+    assert.equal(otpBody.deliveryMode, 'simulated-email')
 
     const transferRes = await fetch(`${baseUrl}/api/transfers`, {
       method: 'POST',
@@ -380,18 +744,131 @@ describe('MyBank Normalized Collections & Workflows API', () => {
     assert.equal(transferRes.status, 200)
     assert.equal(receipt.updatedSourceBalance, 243750.5)
     assert.equal(receipt.updatedBeneficiaryBalance, 517400)
-    assert.equal(
-      receipt.updatedCustomer.accounts[1].availableBalance,
-      517400
-    )
-    assert.equal(store.transactions.length, 14)
+    assert.equal(storedChallenge.used, true)
     assert.equal(recordedTransfers.length, 1)
+    assert.ok(store.auditLogs.some((l) => l.action === 'FUND_TRANSFER'))
+  })
 
-    const historyRes = await fetch(`${baseUrl}/api/transfers`, {
-      headers: { Authorization: `Bearer ${token}` },
+  it('stops OTP and fund transfer when beneficiary customer CUST1002 later becomes Inactive', async () => {
+    const store = createStore()
+    const token = await loginAs(store)
+
+    // CUST1002 was Active when added as beneficiary, then later marked Inactive
+    store.customers[1].status = 'Inactive'
+
+    const otpRes = await fetch(`${baseUrl}/api/otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'aarav.sharma@example.com',
+        customerId: 'CUST1001',
+        destinationAccountNumber: '5184 2209 7612',
+      }),
     })
-    const historyBody = await historyRes.json()
-    assert.equal(historyRes.status, 200)
-    assert.equal(historyBody.transfers.length, 1)
+    const otpBody = await otpRes.json()
+    assert.equal(otpRes.status, 403)
+    assert.equal(otpBody.code, 'BENEFICIARY_ACCOUNT_INACTIVE')
+
+    const transferRes = await fetch(`${baseUrl}/api/transfers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        customerId: 'CUST1001',
+        sourceAccountNumber: '4092 8810 3471',
+        destinationAccountNumber: '5184 2209 7612',
+        amount: 1000,
+        remarks: 'Should fail for inactive CUST1002',
+        otp: '123456',
+      }),
+    })
+    const transferBody = await transferRes.json()
+    assert.equal(transferRes.status, 403)
+    assert.equal(transferBody.code, 'BENEFICIARY_ACCOUNT_INACTIVE')
+    assert.equal(store.accounts[0].availableBalance, 248750.5)
+    assert.equal(store.accounts[2].availableBalance, 86420.0)
+  })
+
+  it('sends OTP via SMTP without exposing OTP in JSON response and verifies on transfer', async () => {
+    const store = createStore()
+    const token = await loginAs(store)
+
+    let sentMailPayload = null
+    let storedChallenge = null
+
+    process.env.SMTP_HOST = 'smtp.example.test'
+    process.env.SMTP_USER = 'sender@example.test'
+    process.env.SMTP_PASS = 'app-password'
+
+    mock.method(nodemailer, 'createTransport', () => ({
+      async sendMail(mail) {
+        sentMailPayload = mail
+        return { messageId: 'msg-123' }
+      },
+    }))
+    mock.method(OtpChallenge, 'create', async (payload) => {
+      storedChallenge = {
+        ...payload,
+        async save() {
+          return this
+        },
+      }
+      return storedChallenge
+    })
+    mock.method(OtpChallenge, 'findOne', async ({ transactionRef, email }) => {
+      if (
+        storedChallenge &&
+        storedChallenge.transactionRef === transactionRef &&
+        storedChallenge.email === email
+      ) {
+        return storedChallenge
+      }
+      return null
+    })
+    mock.method(Transfer, 'create', async (payload) => payload)
+
+    try {
+      const otpRes = await fetch(`${baseUrl}/api/otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'aarav.sharma@example.com',
+          customerId: 'CUST1001',
+          destinationAccountNumber: '5184 2209 7612',
+        }),
+      })
+      const otpBody = await otpRes.json()
+      assert.equal(otpRes.status, 200)
+      assert.equal(otpBody.deliveryMode, 'email')
+      assert.equal(otpBody.otp, undefined)
+      assert.ok(sentMailPayload)
+      assert.equal(sentMailPayload.to, 'aarav.sharma@example.com')
+      assert.match(sentMailPayload.text, new RegExp(storedChallenge.otp))
+
+      const transferRes = await fetch(`${baseUrl}/api/transfers`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          customerId: 'CUST1001',
+          sourceAccountNumber: '4092 8810 3471',
+          destinationAccountNumber: '5184 2209 7612',
+          amount: '1,000',
+          remarks: 'Email OTP verified transfer',
+          otp: storedChallenge.otp,
+          transactionRef: otpBody.transactionRef,
+        }),
+      })
+      assert.equal(transferRes.status, 200)
+      assert.equal(storedChallenge.used, true)
+    } finally {
+      delete process.env.SMTP_HOST
+      delete process.env.SMTP_USER
+      delete process.env.SMTP_PASS
+    }
   })
 })

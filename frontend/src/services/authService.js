@@ -1,8 +1,71 @@
 import axios from 'axios'
+import { parseAmountInput } from '../utils/formatters'
 
 const SESSION_STORAGE_KEY = 'mybank_customer_session'
 const DEMO_DB_STORAGE_KEY = 'mybank_accounts_db_v1'
 const CUSTOMER_ID_PATTERN = /^[A-Za-z0-9_-]{4,20}$/
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+const PERSONA_PRODUCTS = {
+  Salaried: [
+    {
+      id: 'PROD-SAL-1',
+      name: 'Salary Advantage Overdraft',
+      category: 'Credit Line',
+      highlight: 'Up to 3x monthly salary instant buffer at 0% setup fee',
+    },
+    {
+      id: 'PROD-SAL-2',
+      name: 'Tax-Saver 5-Year Fixed Deposit',
+      category: 'Wealth',
+      highlight: 'Section 80C eligible with 7.40% p.a. guaranteed return',
+    },
+  ],
+  Business: [
+    {
+      id: 'PROD-BUS-1',
+      name: 'Smart Current Sweep Account',
+      category: 'Treasury',
+      highlight: 'Auto-sweep idle current balance into high-yield overnight FD',
+    },
+    {
+      id: 'PROD-BUS-2',
+      name: 'MSME Working Capital Line',
+      category: 'Business Credit',
+      highlight: 'Collateral-free revolving credit up to INR 25 Lakhs',
+    },
+  ],
+  Student: [
+    {
+      id: 'PROD-STU-1',
+      name: 'Campus Zero-Balance Savings',
+      category: 'Savings',
+      highlight: 'No minimum balance penalty + free virtual debit card',
+    },
+  ],
+  Senior: [
+    {
+      id: 'PROD-SEN-1',
+      name: 'Senior Citizen 8.25% Term Deposit',
+      category: 'Fixed Deposit',
+      highlight: '+0.75% extra annual interest with monthly payout option',
+    },
+  ],
+  Standard: [
+    {
+      id: 'PROD-STD-1',
+      name: 'High-Yield Digital Savings',
+      category: 'Savings',
+      highlight: 'Up to 6.50% p.a. quarterly interest on balances above INR 1L',
+    },
+    {
+      id: 'PROD-STD-2',
+      name: 'MyBank Rewards Credit Card',
+      category: 'Cards',
+      highlight: '2% cashback on utility bills and online spends',
+    },
+  ],
+}
 
 const INITIAL_DEMO_CUSTOMERS = [
   {
@@ -11,6 +74,12 @@ const INITIAL_DEMO_CUSTOMERS = [
     fullName: 'Aarav Sharma',
     email: 'aarav.sharma@example.com',
     status: 'Active',
+    persona: 'Salaried',
+    consentAccepted: true,
+    upcomingTransactions: [
+      { id: 'UP1001', accountNumber: '4092 8810 3471', title: 'Mutual Fund Monthly SIP', category: 'Investment', amount: 15000, dueDate: '2026-12-10', transactionType: 'DR' },
+      { id: 'UP1002', accountNumber: '4092 8810 3471', title: 'Electricity Bill AutoPay', category: 'Utilities', amount: 3450, dueDate: '2026-12-14', transactionType: 'DR' },
+    ],
     accounts: [
       {
         accountNumber: '4092 8810 3471',
@@ -74,6 +143,11 @@ const INITIAL_DEMO_CUSTOMERS = [
     fullName: 'Priya Nair',
     email: 'priya.nair@example.com',
     status: 'Active',
+    persona: 'Business',
+    consentAccepted: true,
+    upcomingTransactions: [
+      { id: 'UP2001', accountNumber: '5184 2209 7612', title: 'Studio Lease Auto-Debit', category: 'Rent', amount: 24000, dueDate: '2026-12-10', transactionType: 'DR' },
+    ],
     accounts: [
       {
         accountNumber: '5184 2209 7612',
@@ -123,6 +197,9 @@ const INITIAL_DEMO_CUSTOMERS = [
     fullName: 'Rohan Kulkarni',
     email: 'rohan.kulkarni@example.com',
     status: 'Inactive',
+    persona: 'Standard',
+    consentAccepted: true,
+    upcomingTransactions: [],
     accounts: [
       {
         accountNumber: '6201 4489 1023',
@@ -144,6 +221,17 @@ const INITIAL_DEMO_CUSTOMERS = [
 export const DEMO_CREDENTIALS = {
   customerId: INITIAL_DEMO_CUSTOMERS[0].customerId,
   password: INITIAL_DEMO_CUSTOMERS[0].password,
+}
+
+function handleApiError(error, fallbackMessage) {
+  const status = error?.response?.status
+  const code = error?.response?.data?.code
+  if (status === 401 || code === 'ACCOUNT_INACTIVE' || code === 'ACCOUNT_LOCKED') {
+    clearSession()
+    window.dispatchEvent(new CustomEvent('mybank:session-expired'))
+  }
+  const message = error?.response?.data?.message || fallbackMessage
+  throw new Error(message, { cause: error })
 }
 
 function loadDemoDatabase() {
@@ -186,6 +274,31 @@ export function validateLoginFields({ customerId, password }) {
   return errors
 }
 
+export function validateRegisterFields({
+  customerId,
+  fullName,
+  email,
+  password,
+  consentAccepted,
+}) {
+  const errors = validateLoginFields({ customerId, password })
+
+  if (!fullName || fullName.trim().length < 2) {
+    errors.fullName = 'Full name is required (at least 2 characters).'
+  }
+
+  if (!email || !EMAIL_PATTERN.test(email.trim())) {
+    errors.email = 'Please enter a valid email address.'
+  }
+
+  if (!consentAccepted) {
+    errors.consentAccepted =
+      'You must consent to MyBank data usage and privacy policy to register.'
+  }
+
+  return errors
+}
+
 export function validateTransferFields({
   sourceAccountNumber,
   destinationAccountNumber,
@@ -203,7 +316,7 @@ export function validateTransferFields({
     errors.destinationAccountNumber = 'Please select a beneficiary.'
   }
 
-  const numericAmount = Number(amount)
+  const numericAmount = parseAmountInput(amount)
   if (!amount || Number.isNaN(numericAmount) || numericAmount <= 0) {
     errors.amount = 'Please enter a valid transfer amount greater than 0.'
   } else if (
@@ -228,8 +341,19 @@ function sanitizeCustomer(customer) {
   return safeCustomer
 }
 
-function getLastTenTransactions(transactions = []) {
-  return [...transactions]
+function filterTransactionsByDate(transactions = [], from, to) {
+  const fromStr = String(from || '').trim()
+  const toStr = String(to || '').trim()
+  return transactions.filter((tx) => {
+    const date = String(tx.transactionDate || '')
+    if (fromStr && date < fromStr) return false
+    if (toStr && date > toStr) return false
+    return true
+  })
+}
+
+function getLastTenTransactions(transactions = [], from, to) {
+  return filterTransactionsByDate(transactions, from, to)
     .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
     .slice(0, 10)
 }
@@ -255,6 +379,97 @@ function findDemoAccount(customers, { customerId, accountNumber }) {
   }
 
   return { matchedCustomer, matchedAccount }
+}
+
+export async function registerCustomer({
+  customerId,
+  fullName,
+  email,
+  password,
+  accountType = 'Savings',
+  persona = 'Standard',
+  consentAccepted = false,
+}) {
+  const trimmedCustomerId = customerId.trim().toUpperCase()
+  const apiBaseUrl = import.meta.env.VITE_API_URL
+
+  if (apiBaseUrl) {
+    try {
+      const response = await axios.post(`${apiBaseUrl}/api/auth/register`, {
+        customerId: trimmedCustomerId,
+        fullName: fullName.trim(),
+        email: email.trim(),
+        password,
+        accountType,
+        persona,
+        consentAccepted,
+      })
+      const session = response.data
+      saveSession(session)
+      return session
+    } catch (error) {
+      const message =
+        error.response?.data?.message ||
+        'Registration failed. Please check your details and try again.'
+      throw new Error(message, { cause: error })
+    }
+  }
+
+  const customers = loadDemoDatabase()
+  if (
+    customers.some(
+      (c) => c.customerId.toLowerCase() === trimmedCustomerId.toLowerCase()
+    )
+  ) {
+    throw new Error('Customer ID is already registered. Please sign in instead.')
+  }
+
+  const accountNumber = `4092 ${Math.floor(1000 + Math.random() * 9000)} ${Math.floor(1000 + Math.random() * 9000)}`
+  const today = new Date().toISOString().slice(0, 10)
+  const newCustomer = {
+    customerId: trimmedCustomerId,
+    password,
+    fullName: fullName.trim(),
+    email: email.trim().toLowerCase(),
+    status: 'Active',
+    persona,
+    consentAccepted: true,
+    upcomingTransactions: [],
+    accounts: [
+      {
+        accountNumber,
+        accountHolderName: fullName.trim(),
+        accountType,
+        availableBalance: 25000,
+        currency: 'INR',
+        accountCreationDate: today,
+        branch: 'Digital Banking Branch',
+        ifscCode: 'MYBK0001001',
+        status: 'Active',
+        transactions: [
+          {
+            id: `TXN${Math.floor(10000 + Math.random() * 90000)}`,
+            accountNumber,
+            amount: 25000,
+            remarks: 'Welcome Opening Deposit',
+            transactionDate: today,
+            transactionType: 'CR',
+          },
+        ],
+        beneficiaries: [],
+      },
+    ],
+  }
+
+  customers.push(newCustomer)
+  saveDemoDatabase(customers)
+
+  const session = {
+    token: `mybank-session-${newCustomer.customerId}`,
+    customer: sanitizeCustomer(newCustomer),
+  }
+  saveSession(session)
+  return session
 }
 
 export async function loginCustomer({ customerId, password }) {
@@ -310,37 +525,96 @@ export async function loginCustomer({ customerId, password }) {
   return session
 }
 
-export async function getAccountSummary({ customerId, token }) {
+export async function getAccountSummary({ customerId, from, to, token }) {
   const apiBaseUrl = import.meta.env.VITE_API_URL
 
   if (apiBaseUrl) {
     try {
       const response = await axios.get(`${apiBaseUrl}/api/accounts/summary`, {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        params: { customerId },
+        params: { customerId, from: from || undefined, to: to || undefined },
       })
       return response.data
     } catch (error) {
-      const message =
-        error.response?.data?.message ||
+      handleApiError(
+        error,
         'Unable to retrieve account summary. Please try again.'
-      throw new Error(message, { cause: error })
+      )
     }
   }
 
   const customers = loadDemoDatabase()
   const matchedCustomer = findDemoCustomer(customers, customerId)
   const safeCustomer = sanitizeCustomer(matchedCustomer)
+  const allTx = (safeCustomer.accounts || []).flatMap(
+    (acc) => acc.transactions || []
+  )
 
   return {
     customerId: safeCustomer.customerId,
     fullName: safeCustomer.fullName,
     email: safeCustomer.email,
+    status: safeCustomer.status || 'Active',
+    persona: safeCustomer.persona || 'Standard',
     accounts: safeCustomer.accounts,
+    upcomingTransactions: safeCustomer.upcomingTransactions || [],
+    recentTransactions: getLastTenTransactions(allTx, from, to),
+    personalizedProducts:
+      PERSONA_PRODUCTS[safeCustomer.persona || 'Standard'] ||
+      PERSONA_PRODUCTS.Standard,
   }
 }
 
-export async function getAccountDetails({ customerId, accountNumber, token }) {
+export async function getCustomerTransactions({
+  customerId,
+  accountNumber,
+  from,
+  to,
+  limit = 10,
+  token,
+}) {
+  const apiBaseUrl = import.meta.env.VITE_API_URL
+
+  if (apiBaseUrl) {
+    try {
+      const response = await axios.get(
+        `${apiBaseUrl}/api/accounts/transactions`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          params: {
+            customerId,
+            accountNumber: accountNumber || undefined,
+            from: from || undefined,
+            to: to || undefined,
+            limit,
+          },
+        }
+      )
+      return response.data
+    } catch (error) {
+      handleApiError(error, 'Unable to retrieve transactions.')
+    }
+  }
+
+  const customers = loadDemoDatabase()
+  const matchedCustomer = findDemoCustomer(customers, customerId)
+  const allTx = (matchedCustomer.accounts || [])
+    .filter((acc) => !accountNumber || acc.accountNumber === accountNumber)
+    .flatMap((acc) => acc.transactions || [])
+
+  return {
+    customerId: matchedCustomer.customerId,
+    transactions: getLastTenTransactions(allTx, from, to).slice(0, limit),
+  }
+}
+
+export async function getAccountDetails({
+  customerId,
+  accountNumber,
+  from,
+  to,
+  token,
+}) {
   const apiBaseUrl = import.meta.env.VITE_API_URL
 
   if (apiBaseUrl) {
@@ -349,19 +623,19 @@ export async function getAccountDetails({ customerId, accountNumber, token }) {
         `${apiBaseUrl}/api/accounts/${encodeURIComponent(accountNumber)}`,
         {
           headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          params: { customerId },
+          params: { customerId, from: from || undefined, to: to || undefined },
         }
       )
       const data = response.data
       return {
         ...data,
-        transactions: getLastTenTransactions(data.transactions),
+        transactions: getLastTenTransactions(data.transactions, from, to),
       }
     } catch (error) {
-      const message =
-        error.response?.data?.message ||
+      handleApiError(
+        error,
         'Unable to retrieve account details. Please try again.'
-      throw new Error(message, { cause: error })
+      )
     }
   }
 
@@ -373,7 +647,7 @@ export async function getAccountDetails({ customerId, accountNumber, token }) {
 
   return {
     ...matchedAccount,
-    transactions: getLastTenTransactions(matchedAccount.transactions),
+    transactions: getLastTenTransactions(matchedAccount.transactions, from, to),
   }
 }
 
@@ -391,10 +665,10 @@ export async function getBeneficiaries({ customerId, accountNumber, token }) {
       )
       return response.data
     } catch (error) {
-      const message =
-        error.response?.data?.message ||
+      handleApiError(
+        error,
         'Unable to retrieve beneficiaries. Please try again.'
-      throw new Error(message, { cause: error })
+      )
     }
   }
 
@@ -412,40 +686,287 @@ export async function getBeneficiaries({ customerId, accountNumber, token }) {
   }
 }
 
-export async function requestTransferOtp({ email }) {
-  const otpApiUrl = import.meta.env.VITE_OTP_API_URL
-  const transactionRef = `OTPREF-${Date.now()}`
-  const expiresAt = Date.now() + 5 * 60 * 1000
+function validateOtpInputs({ enteredOtp, expectedOtp, expiresAt }) {
+  const trimmedOtp = String(enteredOtp || '').trim()
+  if (!trimmedOtp) {
+    throw new Error('Please enter the OTP sent to your email.')
+  }
+  if (expiresAt && Date.now() > expiresAt) {
+    throw new Error('OTP has expired. Please request a new OTP.')
+  }
+  if (expectedOtp && trimmedOtp !== String(expectedOtp).trim()) {
+    throw new Error(
+      'Invalid OTP. The entered OTP does not match this request.'
+    )
+  }
+  return trimmedOtp
+}
+
+export async function addBeneficiary({
+  customerId,
+  accountNumber,
+  beneficiaryName,
+  destinationAccountNumber,
+  bankName,
+  ifscCode,
+  enteredOtp,
+  expectedOtp,
+  expiresAt,
+  transactionRef,
+  token,
+}) {
+  const trimmedOtp = validateOtpInputs({
+    enteredOtp,
+    expectedOtp,
+    expiresAt,
+  })
+  const apiBaseUrl = import.meta.env.VITE_API_URL
+
+  if (apiBaseUrl) {
+    try {
+      const response = await axios.post(
+        `${apiBaseUrl}/api/accounts/${encodeURIComponent(accountNumber)}/beneficiaries`,
+        {
+          customerId,
+          beneficiaryName: beneficiaryName.trim(),
+          destinationAccountNumber: destinationAccountNumber.trim(),
+          bankName: (bankName || 'MyBank').trim(),
+          ifscCode: String(ifscCode || '').trim().toUpperCase(),
+          otp: trimmedOtp,
+          transactionRef,
+        },
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        }
+      )
+      return response.data
+    } catch (error) {
+      handleApiError(error, 'Unable to add beneficiary. Please try again.')
+    }
+  }
+
+  const customers = loadDemoDatabase()
+  const { matchedAccount } = findDemoAccount(customers, {
+    customerId,
+    accountNumber,
+  })
+
+  for (const cust of customers) {
+    const targetAcc = (cust.accounts || []).find(
+      (a) => a.accountNumber === destinationAccountNumber.trim()
+    )
+    if (targetAcc && (cust.status !== 'Active' || targetAcc.status !== 'Active')) {
+      throw new Error('Cannot add an inactive account as a beneficiary.')
+    }
+  }
+
+  const newBen = {
+    id: `BEN${Math.floor(1000 + Math.random() * 9000)}`,
+    beneficiaryName: beneficiaryName.trim(),
+    destinationAccountNumber: destinationAccountNumber.trim(),
+    bankName: (bankName || 'MyBank').trim(),
+    ifscCode: String(ifscCode || '').trim().toUpperCase(),
+  }
+  matchedAccount.beneficiaries = [
+    ...(matchedAccount.beneficiaries || []),
+    newBen,
+  ]
+  saveDemoDatabase(customers)
+  return {
+    accountNumber: matchedAccount.accountNumber,
+    beneficiary: newBen,
+    beneficiaries: matchedAccount.beneficiaries,
+  }
+}
+
+export async function updateBeneficiary({
+  customerId,
+  accountNumber,
+  beneficiaryId,
+  beneficiaryName,
+  destinationAccountNumber,
+  bankName,
+  ifscCode,
+  token,
+}) {
+  const apiBaseUrl = import.meta.env.VITE_API_URL
+
+  if (apiBaseUrl) {
+    try {
+      const response = await axios.patch(
+        `${apiBaseUrl}/api/accounts/${encodeURIComponent(accountNumber)}/beneficiaries/${encodeURIComponent(beneficiaryId)}`,
+        {
+          customerId,
+          beneficiaryName: beneficiaryName.trim(),
+          destinationAccountNumber: destinationAccountNumber.trim(),
+          bankName: (bankName || 'MyBank').trim(),
+          ifscCode: String(ifscCode || '').trim().toUpperCase(),
+        },
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        }
+      )
+      return response.data
+    } catch (error) {
+      handleApiError(error, 'Unable to update beneficiary. Please try again.')
+    }
+  }
+
+  const customers = loadDemoDatabase()
+  const { matchedAccount } = findDemoAccount(customers, {
+    customerId,
+    accountNumber,
+  })
+  matchedAccount.beneficiaries = (matchedAccount.beneficiaries || []).map(
+    (b) =>
+      b.id === beneficiaryId
+        ? {
+            ...b,
+            beneficiaryName: beneficiaryName.trim(),
+            destinationAccountNumber: destinationAccountNumber.trim(),
+            bankName: (bankName || 'MyBank').trim(),
+            ifscCode: String(ifscCode || '').trim().toUpperCase(),
+          }
+        : b
+  )
+  saveDemoDatabase(customers)
+  return {
+    accountNumber: matchedAccount.accountNumber,
+    beneficiaries: matchedAccount.beneficiaries,
+  }
+}
+
+export async function deleteBeneficiary({
+  customerId,
+  accountNumber,
+  beneficiaryId,
+  token,
+}) {
+  const apiBaseUrl = import.meta.env.VITE_API_URL
+
+  if (apiBaseUrl) {
+    try {
+      const response = await axios.delete(
+        `${apiBaseUrl}/api/accounts/${encodeURIComponent(accountNumber)}/beneficiaries/${encodeURIComponent(beneficiaryId)}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          params: { customerId },
+        }
+      )
+      return response.data
+    } catch (error) {
+      handleApiError(error, 'Unable to delete beneficiary. Please try again.')
+    }
+  }
+
+  const customers = loadDemoDatabase()
+  const { matchedAccount } = findDemoAccount(customers, {
+    customerId,
+    accountNumber,
+  })
+  matchedAccount.beneficiaries = (matchedAccount.beneficiaries || []).filter(
+    (b) => b.id !== beneficiaryId
+  )
+  saveDemoDatabase(customers)
+  return {
+    accountNumber: matchedAccount.accountNumber,
+    beneficiaries: matchedAccount.beneficiaries,
+  }
+}
+
+export async function getAuditLogs({ token }) {
+  const apiBaseUrl = import.meta.env.VITE_API_URL
+  if (!apiBaseUrl) {
+    return { logs: [] }
+  }
+  try {
+    const response = await axios.get(`${apiBaseUrl}/api/audit-logs`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
+    return response.data
+  } catch (error) {
+    handleApiError(error, 'Unable to load data access audit logs.')
+  }
+}
+
+function assertDemoDestinationActive(customers, destinationAccountNumber) {
+  if (!destinationAccountNumber) return
+  for (const cust of customers) {
+    const targetAcc = (cust.accounts || []).find(
+      (a) => a.accountNumber === String(destinationAccountNumber).trim()
+    )
+    if (targetAcc) {
+      if (targetAcc.status !== 'Active') {
+        throw new Error(
+          'Destination beneficiary account is inactive and cannot receive transfers.'
+        )
+      }
+      if (cust.status && cust.status !== 'Active') {
+        throw new Error(
+          'Destination beneficiary customer is inactive and cannot receive transfers.'
+        )
+      }
+    }
+  }
+}
+
+export async function requestTransferOtp({
+  email,
+  customerId,
+  destinationAccountNumber,
+  purpose = 'transfer',
+}) {
+  const apiBaseUrl = import.meta.env.VITE_API_URL
+  const otpApiUrl =
+    import.meta.env.VITE_OTP_API_URL ||
+    (apiBaseUrl ? `${apiBaseUrl}/api/otp` : '')
+  const fallbackRef = `OTPREF-${Date.now()}`
+  const fallbackExpiresAt = Date.now() + 5 * 60 * 1000
 
   if (otpApiUrl) {
     try {
-      const response = await axios.post(otpApiUrl, { email })
-      const otp = String(response.data?.otp || response.data || '').trim()
-      if (!otp) {
-        throw new Error('Third-party OTP API did not return a valid OTP.')
-      }
-      return {
-        otp,
+      const response = await axios.post(otpApiUrl, {
         email,
-        transactionRef,
-        expiresAt,
-        isSimulated: false,
+        customerId,
+        destinationAccountNumber,
+        purpose,
+      })
+      const deliveryMode = response.data?.deliveryMode || 'simulated-email'
+      const otp =
+        typeof response.data === 'string'
+          ? response.data.trim()
+          : String(response.data?.otp || '').trim()
+
+      if (deliveryMode === 'simulated-email' && !otp) {
+        throw new Error('OTP API did not return a valid OTP.')
+      }
+
+      return {
+        otp: otp || null,
+        email,
+        transactionRef: response.data?.transactionRef || fallbackRef,
+        expiresAt: response.data?.expiresAt || fallbackExpiresAt,
+        deliveryMode,
+        previewUrl: response.data?.previewUrl || null,
+        isSimulated: deliveryMode === 'simulated-email',
       }
     } catch (error) {
       const message =
         error.response?.data?.message ||
         error.message ||
-        'Unable to send OTP via third-party service. Please try again.'
+        'Unable to send OTP via service. Please try again.'
       throw new Error(message, { cause: error })
     }
   }
+
+  assertDemoDestinationActive(loadDemoDatabase(), destinationAccountNumber)
 
   const generatedOtp = String(Math.floor(100000 + Math.random() * 900000))
   return {
     otp: generatedOtp,
     email,
-    transactionRef,
-    expiresAt,
+    transactionRef: fallbackRef,
+    expiresAt: fallbackExpiresAt,
     isSimulated: true,
   }
 }
@@ -459,25 +980,17 @@ export async function completeFundTransfer({
   enteredOtp,
   expectedOtp,
   expiresAt,
+  transactionRef,
   token,
 }) {
-  const trimmedOtp = String(enteredOtp || '').trim()
+  const trimmedOtp = validateOtpInputs({
+    enteredOtp,
+    expectedOtp,
+    expiresAt,
+  })
 
-  if (!trimmedOtp) {
-    throw new Error('Please enter the OTP sent to your email.')
-  }
-
-  if (expiresAt && Date.now() > expiresAt) {
-    throw new Error('OTP has expired. Please request a new OTP.')
-  }
-
-  if (trimmedOtp !== String(expectedOtp || '').trim()) {
-    throw new Error(
-      'Invalid OTP. The entered OTP does not match this transaction.'
-    )
-  }
-
-  const numericAmount = Math.round(Number(amount) * 100) / 100
+  const parsedAmount = parseAmountInput(amount)
+  const numericAmount = Math.round(parsedAmount * 100) / 100
   const trimmedRemarks = remarks.trim()
   const apiBaseUrl = import.meta.env.VITE_API_URL
 
@@ -492,6 +1005,7 @@ export async function completeFundTransfer({
           amount: numericAmount,
           remarks: trimmedRemarks,
           otp: trimmedOtp,
+          transactionRef,
         },
         {
           headers: token ? { Authorization: `Bearer ${token}` } : undefined,
@@ -499,10 +1013,7 @@ export async function completeFundTransfer({
       )
       return response.data
     } catch (error) {
-      const message =
-        error.response?.data?.message ||
-        'Fund transfer failed. Please try again.'
-      throw new Error(message, { cause: error })
+      handleApiError(error, 'Fund transfer failed. Please try again.')
     }
   }
 
@@ -527,6 +1038,8 @@ export async function completeFundTransfer({
   if (!beneficiary) {
     throw new Error('Selected beneficiary was not found for this account.')
   }
+
+  assertDemoDestinationActive(customers, destinationAccountNumber)
 
   const today = new Date().toISOString().slice(0, 10)
   const txId = `TXN${Math.floor(10000 + Math.random() * 90000)}`
