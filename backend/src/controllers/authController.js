@@ -164,6 +164,69 @@ async function registerCustomer(req, res, next) {
   }
 }
 
+async function verifyCustomerId(req, res, next) {
+  try {
+    const rawCustomerId = String(req.body?.customerId || '').trim()
+
+    if (!rawCustomerId || !CUSTOMER_ID_PATTERN.test(rawCustomerId)) {
+      return res.status(400).json({
+        message: 'Customer ID must be 4-20 alphanumeric characters.',
+      })
+    }
+
+    const normalizedCustomerId = rawCustomerId.toUpperCase()
+    const customer = await Customer.findOne({
+      customerId: normalizedCustomerId,
+    })
+
+    if (!customer) {
+      await logUserAction({
+        customerId: normalizedCustomerId,
+        action: 'VERIFY_CUSTOMER_FAILED',
+        resource: 'auth',
+        status: 'DENIED',
+        req,
+        details: 'Customer ID not found',
+      })
+      return res.status(404).json({
+        message: 'Invalid Customer ID. No customer account found.',
+      })
+    }
+
+    const accounts = await Account.find({ customerId: customer.customerId })
+    const inactiveError = getInactiveAccountResponse(customer, accounts)
+    if (inactiveError) {
+      await logUserAction({
+        customerId: customer.customerId,
+        action: 'VERIFY_CUSTOMER_DENIED_INACTIVE',
+        resource: 'auth',
+        status: 'DENIED',
+        req,
+        details: inactiveError.code,
+      })
+      return res.status(inactiveError.statusCode).json({
+        code: inactiveError.code,
+        message: inactiveError.message,
+      })
+    }
+
+    await logUserAction({
+      customerId: customer.customerId,
+      action: 'VERIFY_CUSTOMER_SUCCESS',
+      resource: 'auth',
+      status: 'SUCCESS',
+      req,
+    })
+
+    return res.status(200).json({
+      verified: true,
+      customerId: customer.customerId,
+    })
+  } catch (error) {
+    return next(error)
+  }
+}
+
 async function loginCustomer(req, res, next) {
   try {
     const rawCustomerId = String(req.body?.customerId || '').trim()
@@ -271,4 +334,9 @@ async function getCurrentCustomer(req, res, next) {
   }
 }
 
-module.exports = { registerCustomer, loginCustomer, getCurrentCustomer }
+module.exports = {
+  registerCustomer,
+  verifyCustomerId,
+  loginCustomer,
+  getCurrentCustomer,
+}

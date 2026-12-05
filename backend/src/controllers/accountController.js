@@ -1,3 +1,5 @@
+const bcrypt = require('bcryptjs')
+const { Customer } = require('../models/Customer')
 const { Account } = require('../models/Account')
 const { Transaction } = require('../models/Transaction')
 const { Beneficiary } = require('../models/Beneficiary')
@@ -489,6 +491,36 @@ async function updateBeneficiary(req, res, next) {
     if (destinationAccountNumber === matchedAccount.accountNumber) {
       return res.status(400).json({
         message: 'Source and destination account numbers cannot be the same.',
+      })
+    }
+
+    const password = String(req.body?.password ?? '')
+    if (!password) {
+      return res.status(400).json({
+        message: 'Profile password is required to update a beneficiary.',
+      })
+    }
+
+    const customerWithPassword = await Customer.findOne({
+      customerId: req.customer.customerId,
+    }).select('+passwordHash')
+
+    if (
+      !customerWithPassword ||
+      !customerWithPassword.passwordHash ||
+      !(await bcrypt.compare(password, customerWithPassword.passwordHash))
+    ) {
+      await logUserAction({
+        customerId: req.customer.customerId,
+        action: 'UPDATE_BENEFICIARY',
+        resource: `accounts/${accountNumber}/beneficiaries/${beneficiaryId}`,
+        status: 'DENIED',
+        req,
+        details: 'Invalid profile password',
+      })
+      return res.status(403).json({
+        code: 'INVALID_PROFILE_PASSWORD',
+        message: 'Invalid profile password. Please try again.',
       })
     }
 

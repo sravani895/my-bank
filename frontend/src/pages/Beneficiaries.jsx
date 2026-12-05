@@ -4,7 +4,10 @@ import {
   AlertCircle,
   ArrowLeft,
   CreditCard,
+  Eye,
+  EyeOff,
   KeyRound,
+  Lock,
   Mail,
   Pencil,
   Plus,
@@ -57,6 +60,9 @@ function Beneficiaries({ customer, token }) {
   const [bankSelection, setBankSelection] = useState('MyBank')
   const [otherBankName, setOtherBankName] = useState('')
   const [ifscCode, setIfscCode] = useState('')
+  const [isUpdatePasswordStep, setIsUpdatePasswordStep] = useState(false)
+  const [profilePassword, setProfilePassword] = useState('')
+  const [showProfilePassword, setShowProfilePassword] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [otpChallenge, setOtpChallenge] = useState(null)
   const [enteredOtp, setEnteredOtp] = useState('')
@@ -151,6 +157,9 @@ function Beneficiaries({ customer, token }) {
     setSearchQuery('')
     setShowForm(false)
     setEditingId(null)
+    setIsUpdatePasswordStep(false)
+    setProfilePassword('')
+    setShowProfilePassword(false)
     if (paramAccountNumber) {
       navigate(`/account-details/${encodeURIComponent(nextAccount)}/beneficiaries`)
     }
@@ -163,6 +172,9 @@ function Beneficiaries({ customer, token }) {
     setBankSelection('MyBank')
     setOtherBankName('')
     setIfscCode('')
+    setIsUpdatePasswordStep(false)
+    setProfilePassword('')
+    setShowProfilePassword(false)
     setOtpChallenge(null)
     setEnteredOtp('')
     setShowForm(true)
@@ -183,6 +195,9 @@ function Beneficiaries({ customer, token }) {
       setOtherBankName(itemBank)
     }
     setIfscCode(item.ifscCode || '')
+    setIsUpdatePasswordStep(false)
+    setProfilePassword('')
+    setShowProfilePassword(false)
     setOtpChallenge(null)
     setEnteredOtp('')
     setShowForm(true)
@@ -257,6 +272,18 @@ function Beneficiaries({ customer, token }) {
       return handleRequestAddOtp(event)
     }
 
+    if (editingId && !isUpdatePasswordStep) {
+      setIsUpdatePasswordStep(true)
+      setProfilePassword('')
+      setShowProfilePassword(false)
+      return
+    }
+
+    if (editingId && !profilePassword) {
+      setError('Please enter your login password to update this beneficiary.')
+      return
+    }
+
     setIsSaving(true)
     try {
       const result = editingId
@@ -268,6 +295,7 @@ function Beneficiaries({ customer, token }) {
             destinationAccountNumber,
             bankName: resolvedBankName,
             ifscCode,
+            password: profilePassword,
             token,
           })
         : await addBeneficiary({
@@ -295,6 +323,9 @@ function Beneficiaries({ customer, token }) {
       )
       setShowForm(false)
       setEditingId(null)
+      setIsUpdatePasswordStep(false)
+      setProfilePassword('')
+      setShowProfilePassword(false)
       setOtpChallenge(null)
       setEnteredOtp('')
     } catch (err) {
@@ -389,7 +420,9 @@ function Beneficiaries({ customer, token }) {
         <div ref={formCardRef} className="transfer-card">
           <h2 className="section-title">
             {editingId
-              ? 'Edit Beneficiary'
+              ? isUpdatePasswordStep
+                ? 'Verify Login Password to Update Beneficiary'
+                : 'Edit Beneficiary'
               : otpChallenge
                 ? 'Verify OTP to Add Beneficiary'
                 : 'Add New Beneficiary'}
@@ -400,7 +433,8 @@ function Beneficiaries({ customer, token }) {
             onSubmit={handleSaveBeneficiary}
             noValidate
           >
-            {!otpChallenge || editingId ? (
+            {(editingId && !isUpdatePasswordStep) ||
+            (!editingId && !otpChallenge) ? (
               <>
                 <div className="form-row-two">
                   <div className="form-group">
@@ -523,77 +557,118 @@ function Beneficiaries({ customer, token }) {
                   )}
                 </div>
 
-                {otpChallenge.isSimulated ? (
-                  <div className="demo-box">
-                    <div className="demo-box-header">
-                      <span className="demo-box-title">
-                        <Mail
-                          size={14}
-                          aria-hidden="true"
-                          style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }}
-                        />
-                        OTP Email Preview ({otpChallenge.transactionRef})
+                {editingId && isUpdatePasswordStep ? (
+                  <div className="form-group">
+                    <label htmlFor="benProfilePassword" className="form-label">
+                      Login Password
+                    </label>
+                    <div className="input-wrapper">
+                      <span className="input-icon" aria-hidden="true">
+                        <Lock size={18} />
                       </span>
-                    </div>
-                    <div className="demo-credentials">
-                      <span>Email Sent To: {otpChallenge.email}</span>
-                      <span>Generated OTP: {otpChallenge.otp}</span>
+                      <input
+                        id="benProfilePassword"
+                        type={showProfilePassword ? 'text' : 'password'}
+                        className="form-input has-toggle"
+                        placeholder="Enter your MyBank login password"
+                        autoComplete="current-password"
+                        value={profilePassword}
+                        onChange={(e) => setProfilePassword(e.target.value)}
+                        disabled={isSaving}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle"
+                        onClick={() => setShowProfilePassword((prev) => !prev)}
+                        aria-label={
+                          showProfilePassword ? 'Hide password' : 'Show password'
+                        }
+                        disabled={isSaving}
+                      >
+                        {showProfilePassword ? (
+                          <EyeOff size={18} />
+                        ) : (
+                          <Eye size={18} />
+                        )}
+                      </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="demo-box">
-                    <div className="demo-box-header">
-                      <span className="demo-box-title">
-                        <Mail
-                          size={14}
-                          aria-hidden="true"
-                          style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }}
-                        />
-                        OTP Sent to Your Email ({otpChallenge.transactionRef})
-                      </span>
-                    </div>
-                    <div className="demo-credentials">
-                      <span>
-                        A 6-digit OTP has been emailed to{' '}
-                        <strong>{otpChallenge.email}</strong>.
-                      </span>
-                      {otpChallenge.previewUrl && (
-                        <span>
-                          Test Inbox:{' '}
-                          <a
-                            href={otpChallenge.previewUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-link"
-                          >
-                            Open Sent Email Preview
-                          </a>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
+                  <>
+                    {otpChallenge.isSimulated ? (
+                      <div className="demo-box">
+                        <div className="demo-box-header">
+                          <span className="demo-box-title">
+                            <Mail
+                              size={14}
+                              aria-hidden="true"
+                              style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }}
+                            />
+                            OTP Email Preview ({otpChallenge.transactionRef})
+                          </span>
+                        </div>
+                        <div className="demo-credentials">
+                          <span>Email Sent To: {otpChallenge.email}</span>
+                          <span>Generated OTP: {otpChallenge.otp}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="demo-box">
+                        <div className="demo-box-header">
+                          <span className="demo-box-title">
+                            <Mail
+                              size={14}
+                              aria-hidden="true"
+                              style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }}
+                            />
+                            OTP Sent to Your Email ({otpChallenge.transactionRef})
+                          </span>
+                        </div>
+                        <div className="demo-credentials">
+                          <span>
+                            A 6-digit OTP has been emailed to{' '}
+                            <strong>{otpChallenge.email}</strong>.
+                          </span>
+                          {otpChallenge.previewUrl && (
+                            <span>
+                              Test Inbox:{' '}
+                              <a
+                                href={otpChallenge.previewUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-link"
+                              >
+                                Open Sent Email Preview
+                              </a>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
-                <div className="form-group">
-                  <label htmlFor="benOtpInput" className="form-label">
-                    Enter OTP
-                  </label>
-                  <div className="input-wrapper">
-                    <span className="input-icon" aria-hidden="true">
-                      <KeyRound size={18} />
-                    </span>
-                    <input
-                      id="benOtpInput"
-                      type="text"
-                      inputMode="numeric"
-                      className="form-input"
-                      placeholder="Enter 6-digit OTP"
-                      value={enteredOtp}
-                      onChange={(e) => setEnteredOtp(e.target.value)}
-                      disabled={isSaving}
-                    />
-                  </div>
-                </div>
+                    <div className="form-group">
+                      <label htmlFor="benOtpInput" className="form-label">
+                        Enter OTP
+                      </label>
+                      <div className="input-wrapper">
+                        <span className="input-icon" aria-hidden="true">
+                          <KeyRound size={18} />
+                        </span>
+                        <input
+                          id="benOtpInput"
+                          type="text"
+                          inputMode="numeric"
+                          className="form-input"
+                          placeholder="Enter 6-digit OTP"
+                          value={enteredOtp}
+                          onChange={(e) => setEnteredOtp(e.target.value)}
+                          disabled={isSaving}
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
               </>
             )}
 
@@ -607,11 +682,28 @@ function Beneficiaries({ customer, token }) {
                 {isSaving
                   ? 'Processing...'
                   : editingId
-                    ? 'Update Beneficiary'
+                    ? isUpdatePasswordStep
+                      ? 'Verify Password & Update Beneficiary'
+                      : 'Update Beneficiary'
                     : otpChallenge
                       ? 'Verify OTP & Save Beneficiary'
                       : 'Send OTP & Continue'}
               </button>
+              {editingId && isUpdatePasswordStep && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setIsUpdatePasswordStep(false)
+                    setProfilePassword('')
+                    setShowProfilePassword(false)
+                    setError('')
+                  }}
+                  disabled={isSaving}
+                >
+                  Edit Details
+                </button>
+              )}
               {!editingId && otpChallenge && (
                 <>
                   <button
@@ -642,6 +734,9 @@ function Beneficiaries({ customer, token }) {
                 onClick={() => {
                   setShowForm(false)
                   setEditingId(null)
+                  setIsUpdatePasswordStep(false)
+                  setProfilePassword('')
+                  setShowProfilePassword(false)
                   setOtpChallenge(null)
                   setEnteredOtp('')
                 }}

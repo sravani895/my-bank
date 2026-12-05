@@ -616,6 +616,45 @@ describe('MyBank Normalized Collections & All Key Features', () => {
     assert.equal(storedChallenge.used, true)
     const createdId = addBody.beneficiary.id
 
+    const missingPasswordEditRes = await fetch(
+      `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries/${createdId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          beneficiaryName: 'Meera Iyer Updated',
+          destinationAccountNumber: '7745 1902 8834',
+          bankName: 'Yes Bank',
+          ifscCode: 'YESB0000456',
+        }),
+      }
+    )
+    assert.equal(missingPasswordEditRes.status, 400)
+
+    const wrongPasswordEditRes = await fetch(
+      `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries/${createdId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          beneficiaryName: 'Meera Iyer Updated',
+          destinationAccountNumber: '7745 1902 8834',
+          bankName: 'Yes Bank',
+          ifscCode: 'YESB0000456',
+          password: 'WrongPassword@1',
+        }),
+      }
+    )
+    const wrongPasswordEditBody = await wrongPasswordEditRes.json()
+    assert.equal(wrongPasswordEditRes.status, 403)
+    assert.equal(wrongPasswordEditBody.code, 'INVALID_PROFILE_PASSWORD')
+
     const editRes = await fetch(
       `${baseUrl}/api/accounts/${encodedAccount}/beneficiaries/${createdId}`,
       {
@@ -629,6 +668,7 @@ describe('MyBank Normalized Collections & All Key Features', () => {
           destinationAccountNumber: '7745 1902 8834',
           bankName: 'Yes Bank',
           ifscCode: 'YESB0000456',
+          password: 'Password@123',
         }),
       }
     )

@@ -1,19 +1,34 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AlertCircle, Eye, EyeOff, Landmark, Lock, User } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Landmark,
+  Lock,
+  User,
+} from 'lucide-react'
 import {
   loginCustomer,
-  validateLoginFields,
+  validateCustomerIdField,
+  validatePasswordField,
+  verifyCustomerId,
 } from '../services/authService'
 
 function Login({ onLoginSuccess }) {
   const navigate = useNavigate()
+  const customerIdInputRef = useRef(null)
   const [customerId, setCustomerId] = useState('')
+  const [verifiedCustomerId, setVerifiedCustomerId] = useState(null)
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [authError, setAuthError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  const isCustomerVerified = Boolean(verifiedCustomerId)
 
   const handleCustomerIdChange = (event) => {
     const value = event.target.value
@@ -33,13 +48,58 @@ function Login({ onLoginSuccess }) {
     if (authError) setAuthError('')
   }
 
+  const handleChangeCustomerId = () => {
+    setVerifiedCustomerId(null)
+    setPassword('')
+    setShowPassword(false)
+    setFieldErrors({})
+    setAuthError('')
+    setTimeout(() => {
+      customerIdInputRef.current?.focus()
+    }, 0)
+  }
+
   const handleSubmit = async (event) => {
     event.preventDefault()
     setAuthError('')
 
-    const errors = validateLoginFields({ customerId, password })
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors)
+    if (!isCustomerVerified) {
+      const customerIdError = validateCustomerIdField(customerId)
+      if (customerIdError) {
+        setFieldErrors({ customerId: customerIdError })
+        return
+      }
+
+      setFieldErrors({})
+      setIsSubmitting(true)
+
+      try {
+        const result = await verifyCustomerId(customerId)
+        setVerifiedCustomerId(result.customerId)
+        setCustomerId(result.customerId)
+      } catch (error) {
+        if (
+          error.isNetworkError ||
+          error.code === 'ACCOUNT_INACTIVE' ||
+          error.code === 'ACCOUNT_LOCKED' ||
+          error.status === 403
+        ) {
+          setAuthError(error.message)
+        } else {
+          setFieldErrors({
+            customerId:
+              error.message || 'Invalid Customer ID. No customer account found.',
+          })
+        }
+      } finally {
+        setIsSubmitting(false)
+      }
+      return
+    }
+
+    const passwordError = validatePasswordField(password)
+    if (passwordError) {
+      setFieldErrors({ password: passwordError })
       return
     }
 
@@ -47,7 +107,10 @@ function Login({ onLoginSuccess }) {
     setIsSubmitting(true)
 
     try {
-      const session = await loginCustomer({ customerId, password })
+      const session = await loginCustomer({
+        customerId: verifiedCustomerId,
+        password,
+      })
       onLoginSuccess?.(session)
       navigate('/account-summary', { replace: true })
     } catch (error) {
@@ -68,7 +131,9 @@ function Login({ onLoginSuccess }) {
             Sign in to MyBank
           </h1>
           <p className="login-subtitle">
-            Enter your customer credentials to view your account summary
+            {isCustomerVerified
+              ? 'Customer ID verified. Enter your password to sign in'
+              : 'Enter your Customer ID to verify and continue'}
           </p>
         </div>
 
@@ -81,25 +146,48 @@ function Login({ onLoginSuccess }) {
 
         <form className="login-form" onSubmit={handleSubmit} noValidate>
           <div className="form-group">
-            <label htmlFor="customerId" className="form-label">
-              Customer ID
-            </label>
+            <div className="form-label-row">
+              <label htmlFor="customerId" className="form-label">
+                Customer ID
+              </label>
+              {isCustomerVerified && (
+                <div className="verified-id-actions">
+                  <span className="verified-id-badge">
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                    Verified
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-change-id"
+                    onClick={handleChangeCustomerId}
+                    disabled={isSubmitting}
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="input-wrapper">
               <span className="input-icon" aria-hidden="true">
                 <User size={18} />
               </span>
               <input
+                ref={customerIdInputRef}
                 id="customerId"
                 name="customerId"
                 type="text"
-                className={`form-input ${fieldErrors.customerId ? 'is-invalid' : ''}`}
+                className={`form-input ${fieldErrors.customerId ? 'is-invalid' : ''} ${isCustomerVerified ? 'is-verified' : ''}`}
                 placeholder="e.g. CUST1001"
                 autoComplete="username"
                 value={customerId}
                 onChange={handleCustomerIdChange}
                 aria-invalid={Boolean(fieldErrors.customerId)}
-                aria-describedby={fieldErrors.customerId ? 'customerId-error' : undefined}
+                aria-describedby={
+                  fieldErrors.customerId ? 'customerId-error' : undefined
+                }
+                readOnly={isCustomerVerified}
                 disabled={isSubmitting}
+                autoFocus={!isCustomerVerified}
               />
             </div>
             {fieldErrors.customerId && (
@@ -109,46 +197,64 @@ function Login({ onLoginSuccess }) {
             )}
           </div>
 
-          <div className="form-group">
-            <label htmlFor="password" className="form-label">
-              Password
-            </label>
-            <div className="input-wrapper">
-              <span className="input-icon" aria-hidden="true">
-                <Lock size={18} />
-              </span>
-              <input
-                id="password"
-                name="password"
-                type={showPassword ? 'text' : 'password'}
-                className={`form-input has-toggle ${fieldErrors.password ? 'is-invalid' : ''}`}
-                placeholder="Enter your password"
-                autoComplete="current-password"
-                value={password}
-                onChange={handlePasswordChange}
-                aria-invalid={Boolean(fieldErrors.password)}
-                aria-describedby={fieldErrors.password ? 'password-error' : undefined}
-                disabled={isSubmitting}
-              />
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                disabled={isSubmitting}
-              >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
+          {isCustomerVerified && (
+            <div className="form-group">
+              <label htmlFor="password" className="form-label">
+                Password
+              </label>
+              <div className="input-wrapper">
+                <span className="input-icon" aria-hidden="true">
+                  <Lock size={18} />
+                </span>
+                <input
+                  id="password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  className={`form-input has-toggle ${fieldErrors.password ? 'is-invalid' : ''}`}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={handlePasswordChange}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={
+                    fieldErrors.password ? 'password-error' : undefined
+                  }
+                  disabled={isSubmitting}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  disabled={isSubmitting}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+              {fieldErrors.password && (
+                <span id="password-error" className="field-error" role="alert">
+                  {fieldErrors.password}
+                </span>
+              )}
             </div>
-            {fieldErrors.password && (
-              <span id="password-error" className="field-error" role="alert">
-                {fieldErrors.password}
-              </span>
-            )}
-          </div>
+          )}
 
           <button type="submit" className="btn-primary" disabled={isSubmitting}>
-            {isSubmitting ? 'Signing in...' : 'Login to MyBank'}
+            {isCustomerVerified ? (
+              isSubmitting ? (
+                'Signing in...'
+              ) : (
+                'Login to MyBank'
+              )
+            ) : isSubmitting ? (
+              'Verifying Customer ID...'
+            ) : (
+              <>
+                <span>Continue</span>
+                <ArrowRight size={17} aria-hidden="true" />
+              </>
+            )}
           </button>
         </form>
 

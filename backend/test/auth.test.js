@@ -256,4 +256,85 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
     assert.equal(transferRes.status, 403)
     assert.equal(transferBody.code, 'ACCOUNT_INACTIVE')
   })
+
+  it('verifies a valid existing customerId before showing password step', async () => {
+    mockCustomerAndAccounts(buildMockCustomer(), [buildMockAccount()])
+
+    const response = await fetch(`${baseUrl}/api/auth/verify-customer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerId: 'cust1001' }),
+    })
+
+    const body = await response.json()
+    assert.equal(response.status, 200)
+    assert.equal(body.verified, true)
+    assert.equal(body.customerId, 'CUST1001')
+  })
+
+  it('rejects verify-customer with 400 when customerId format is invalid', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/verify-customer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerId: 'ab' }),
+    })
+
+    const body = await response.json()
+    assert.equal(response.status, 400)
+    assert.match(body.message, /4-20 alphanumeric/i)
+  })
+
+  it('rejects verify-customer with 404 when customerId does not exist', async () => {
+    mockCustomerAndAccounts(null, [])
+
+    const response = await fetch(`${baseUrl}/api/auth/verify-customer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerId: 'UNKNOWN1' }),
+    })
+
+    const body = await response.json()
+    assert.equal(response.status, 404)
+    assert.match(body.message, /Invalid Customer ID/i)
+  })
+
+  it('rejects verify-customer with 403 when customer status is Inactive (CUST1003)', async () => {
+    mockCustomerAndAccounts(
+      buildMockCustomer({
+        customerId: 'CUST1003',
+        status: 'Inactive',
+      }),
+      [buildMockAccount({ customerId: 'CUST1003', status: 'Inactive' })]
+    )
+
+    const response = await fetch(`${baseUrl}/api/auth/verify-customer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerId: 'cust1003' }),
+    })
+
+    const body = await response.json()
+    assert.equal(response.status, 403)
+    assert.equal(body.code, 'ACCOUNT_INACTIVE')
+    assert.equal(body.verified, undefined)
+    assert.match(body.message, /inactive/i)
+  })
+
+  it('rejects verify-customer with 403 when customer is Active but all bank accounts are Inactive', async () => {
+    mockCustomerAndAccounts(buildMockCustomer({ status: 'Active' }), [
+      buildMockAccount({ status: 'Inactive' }),
+    ])
+
+    const response = await fetch(`${baseUrl}/api/auth/verify-customer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerId: 'cust1001' }),
+    })
+
+    const body = await response.json()
+    assert.equal(response.status, 403)
+    assert.equal(body.code, 'ACCOUNT_INACTIVE')
+    assert.equal(body.verified, undefined)
+    assert.match(body.message, /inactive/i)
+  })
 })

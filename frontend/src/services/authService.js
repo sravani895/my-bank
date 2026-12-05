@@ -226,7 +226,11 @@ export const DEMO_CREDENTIALS = {
 function handleApiError(error, fallbackMessage) {
   const status = error?.response?.status
   const code = error?.response?.data?.code
-  if (status === 401 || code === 'ACCOUNT_INACTIVE' || code === 'ACCOUNT_LOCKED') {
+  if (
+    (status === 401 && code !== 'INVALID_PROFILE_PASSWORD') ||
+    code === 'ACCOUNT_INACTIVE' ||
+    code === 'ACCOUNT_LOCKED'
+  ) {
     clearSession()
     window.dispatchEvent(new CustomEvent('mybank:session-expired'))
   }
@@ -255,20 +259,37 @@ function saveDemoDatabase(customers) {
   localStorage.setItem(DEMO_DB_STORAGE_KEY, JSON.stringify(customers))
 }
 
+export function validateCustomerIdField(customerId) {
+  const trimmedCustomerId = String(customerId || '').trim()
+  if (!trimmedCustomerId) {
+    return 'Customer ID is required.'
+  }
+  if (!CUSTOMER_ID_PATTERN.test(trimmedCustomerId)) {
+    return 'Customer ID must be 4–20 alphanumeric characters.'
+  }
+  return ''
+}
+
+export function validatePasswordField(password) {
+  if (!password) {
+    return 'Password is required.'
+  }
+  if (password.length < 6) {
+    return 'Password must be at least 6 characters.'
+  }
+  return ''
+}
+
 export function validateLoginFields({ customerId, password }) {
   const errors = {}
-  const trimmedCustomerId = customerId.trim()
-
-  if (!trimmedCustomerId) {
-    errors.customerId = 'Customer ID is required.'
-  } else if (!CUSTOMER_ID_PATTERN.test(trimmedCustomerId)) {
-    errors.customerId = 'Customer ID must be 4–20 alphanumeric characters.'
+  const customerIdError = validateCustomerIdField(customerId)
+  if (customerIdError) {
+    errors.customerId = customerIdError
   }
 
-  if (!password) {
-    errors.password = 'Password is required.'
-  } else if (password.length < 6) {
-    errors.password = 'Password must be at least 6 characters.'
+  const passwordError = validatePasswordField(password)
+  if (passwordError) {
+    errors.password = passwordError
   }
 
   return errors
@@ -472,6 +493,89 @@ export async function registerCustomer({
   return session
 }
 
+function getDemoInactiveAccountError(customer) {
+  if (!customer) return null
+
+  if (customer.status === 'Locked') {
+    const lockedError = new Error(
+      'Your account is locked. Please contact customer support.'
+    )
+    lockedError.code = 'ACCOUNT_LOCKED'
+    lockedError.status = 403
+    return lockedError
+  }
+
+  const isCustomerInactive =
+    customer.status && customer.status !== 'Active'
+  const hasActiveAccount = (customer.accounts || []).some(
+    (account) => account.status === 'Active'
+  )
+
+  if (isCustomerInactive || !hasActiveAccount) {
+    const inactiveError = new Error(
+      'Your account is inactive. Login is not allowed. Please contact customer support to reactivate your account.'
+    )
+    inactiveError.code = 'ACCOUNT_INACTIVE'
+    inactiveError.status = 403
+    return inactiveError
+  }
+
+  return null
+}
+
+export async function verifyCustomerId(customerId) {
+  const trimmedCustomerId = String(customerId || '').trim()
+  const apiBaseUrl = import.meta.env.VITE_API_URL
+
+  if (apiBaseUrl) {
+    try {
+      const response = await axios.post(
+        `${apiBaseUrl}/api/auth/verify-customer`,
+        {
+          customerId: trimmedCustomerId,
+        }
+      )
+      return response.data
+    } catch (error) {
+      if (!error.response) {
+        const networkError = new Error(
+          'Unable to connect to authentication server. Please try again.',
+          { cause: error }
+        )
+        networkError.isNetworkError = true
+        throw networkError
+      }
+      const message =
+        error.response?.data?.message ||
+        'Invalid Customer ID. No customer account found.'
+      const apiError = new Error(message, { cause: error })
+      apiError.code = error.response?.data?.code
+      apiError.status = error.response?.status
+      throw apiError
+    }
+  }
+
+  const customers = loadDemoDatabase()
+  const matchedCustomer = customers.find(
+    (customer) =>
+      customer.customerId.toLowerCase() === trimmedCustomerId.toLowerCase()
+  )
+
+  if (!matchedCustomer) {
+    throw new Error('Invalid Customer ID. No customer account found.')
+  }
+
+  const inactiveError = getDemoInactiveAccountError(matchedCustomer)
+  if (inactiveError) {
+    throw inactiveError
+  }
+
+  return {
+    verified: true,
+    customerId: matchedCustomer.customerId,
+  }
+}
+
 export async function loginCustomer({ customerId, password }) {
   const trimmedCustomerId = customerId.trim()
   const apiBaseUrl = import.meta.env.VITE_API_URL
@@ -504,16 +608,9 @@ export async function loginCustomer({ customerId, password }) {
     throw new Error('Invalid Customer ID or Password. Please try again.')
   }
 
-  const isCustomerInactive =
-    matchedCustomer.status && matchedCustomer.status !== 'Active'
-  const hasActiveAccount = (matchedCustomer.accounts || []).some(
-    (account) => account.status === 'Active'
-  )
-
-  if (isCustomerInactive || !hasActiveAccount) {
-    throw new Error(
-      'Your account is inactive. Login is not allowed. Please contact customer support to reactivate your account.'
-    )
+  const inactiveError = getDemoInactiveAccountError(matchedCustomer)
+  if (inactiveError) {
+    throw inactiveError
   }
 
   const session = {
@@ -787,8 +884,14 @@ export async function updateBeneficiary({
   destinationAccountNumber,
   bankName,
   ifscCode,
+  password,
   token,
 }) {
+  const profilePassword = String(password ?? '')
+  if (!profilePassword) {
+    throw new Error('Profile password is required to update a beneficiary.')
+  }
+
   const apiBaseUrl = import.meta.env.VITE_API_URL
 
   if (apiBaseUrl) {
@@ -801,6 +904,7 @@ export async function updateBeneficiary({
           destinationAccountNumber: destinationAccountNumber.trim(),
           bankName: (bankName || 'MyBank').trim(),
           ifscCode: String(ifscCode || '').trim().toUpperCase(),
+          password: profilePassword,
         },
         {
           headers: token ? { Authorization: `Bearer ${token}` } : undefined,
@@ -813,10 +917,13 @@ export async function updateBeneficiary({
   }
 
   const customers = loadDemoDatabase()
-  const { matchedAccount } = findDemoAccount(customers, {
+  const { matchedCustomer, matchedAccount } = findDemoAccount(customers, {
     customerId,
     accountNumber,
   })
+  if (matchedCustomer.password !== profilePassword) {
+    throw new Error('Invalid profile password. Please try again.')
+  }
   matchedAccount.beneficiaries = (matchedAccount.beneficiaries || []).map(
     (b) =>
       b.id === beneficiaryId
