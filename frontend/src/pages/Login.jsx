@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertCircle, Eye, EyeOff, Landmark, Lock, User } from 'lucide-react'
 import {
-  DEMO_CREDENTIALS,
   loginCustomer,
   validateLoginFields,
 } from '../services/authService'
@@ -32,13 +31,6 @@ function Login({ onLoginSuccess }) {
       setFieldErrors((prev) => ({ ...prev, password: '' }))
     }
     if (authError) setAuthError('')
-  }
-
-  const handleFillDemo = () => {
-    setCustomerId(DEMO_CREDENTIALS.customerId)
-    setPassword(DEMO_CREDENTIALS.password)
-    setFieldErrors({})
-    setAuthError('')
   }
 
   const handleSubmit = async (event) => {
@@ -159,24 +151,6 @@ function Login({ onLoginSuccess }) {
             {isSubmitting ? 'Signing in...' : 'Login to MyBank'}
           </button>
         </form>
-
-        <div className="demo-box">
-          <div className="demo-box-header">
-            <span className="demo-box-title">Demo Customer Credentials</span>
-            <button
-              type="button"
-              className="btn-demo-fill"
-              onClick={handleFillDemo}
-              disabled={isSubmitting}
-            >
-              Fill Demo
-            </button>
-          </div>
-          <div className="demo-credentials">
-            <span>Customer ID: {DEMO_CREDENTIALS.customerId}</span>
-            <span>Password: {DEMO_CREDENTIALS.password}</span>
-          </div>
-        </div>
       </div>
     </section>
   )
