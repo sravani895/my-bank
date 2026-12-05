@@ -10,6 +10,7 @@ const INITIAL_DEMO_CUSTOMERS = [
     password: 'Password@123',
     fullName: 'Aarav Sharma',
     email: 'aarav.sharma@example.com',
+    status: 'Active',
     accounts: [
       {
         accountNumber: '4092 8810 3471',
@@ -72,6 +73,7 @@ const INITIAL_DEMO_CUSTOMERS = [
     password: 'MyBank@2026',
     fullName: 'Priya Nair',
     email: 'priya.nair@example.com',
+    status: 'Active',
     accounts: [
       {
         accountNumber: '5184 2209 7612',
@@ -112,6 +114,28 @@ const INITIAL_DEMO_CUSTOMERS = [
           { id: 'BEN401', destinationAccountNumber: '5184 2209 7612', beneficiaryName: 'Priya Nair (Current)', bankName: 'MyBank' },
           { id: 'BEN402', destinationAccountNumber: '6091 7743 2109', beneficiaryName: 'Lakshmi Nair', bankName: 'SBI' },
         ],
+      },
+    ],
+  },
+  {
+    customerId: 'CUST1003',
+    password: 'Inactive@2026',
+    fullName: 'Rohan Kulkarni',
+    email: 'rohan.kulkarni@example.com',
+    status: 'Inactive',
+    accounts: [
+      {
+        accountNumber: '6201 4489 1023',
+        accountHolderName: 'Rohan Kulkarni',
+        accountType: 'Savings',
+        availableBalance: 32500.0,
+        currency: 'INR',
+        accountCreationDate: '2019-07-04',
+        branch: 'Pune FC Road',
+        ifscCode: 'MYBK0003011',
+        status: 'Inactive',
+        transactions: [],
+        beneficiaries: [],
       },
     ],
   },
@@ -263,6 +287,18 @@ export async function loginCustomer({ customerId, password }) {
 
   if (!matchedCustomer) {
     throw new Error('Invalid Customer ID or Password. Please try again.')
+  }
+
+  const isCustomerInactive =
+    matchedCustomer.status && matchedCustomer.status !== 'Active'
+  const hasActiveAccount = (matchedCustomer.accounts || []).some(
+    (account) => account.status === 'Active'
+  )
+
+  if (isCustomerInactive || !hasActiveAccount) {
+    throw new Error(
+      'Your account is inactive. Login is not allowed. Please contact customer support to reactivate your account.'
+    )
   }
 
   const session = {
