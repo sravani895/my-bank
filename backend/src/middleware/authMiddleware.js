@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken')
 const { Customer } = require('../models/Customer')
+const { Account } = require('../models/Account')
 const { getInactiveAccountResponse } = require('../utils/accountStatus')
 
 async function authenticateCustomer(req, res, next) {
@@ -29,29 +30,29 @@ async function authenticateCustomer(req, res, next) {
       })
     }
 
+    const normalizedCustomerId = String(decoded.customerId || '')
+      .trim()
+      .toUpperCase()
     const requestedCustomerId =
       req.query?.customerId || req.body?.customerId || ''
     if (
       requestedCustomerId &&
-      String(requestedCustomerId).trim().toUpperCase() !==
-        String(decoded.customerId || '').trim().toUpperCase()
+      String(requestedCustomerId).trim().toUpperCase() !== normalizedCustomerId
     ) {
       return res.status(403).json({
         message: 'You are not authorized to access another customer record.',
       })
     }
 
-    const customer = await Customer.findOne({
-      customerId: String(decoded.customerId || '').trim().toUpperCase(),
-    })
-
+    const customer = await Customer.findOne({ customerId: normalizedCustomerId })
     if (!customer) {
       return res.status(401).json({
         message: 'Customer record could not be found.',
       })
     }
 
-    const inactiveError = getInactiveAccountResponse(customer)
+    const accounts = await Account.find({ customerId: normalizedCustomerId })
+    const inactiveError = getInactiveAccountResponse(customer, accounts)
     if (inactiveError) {
       return res.status(inactiveError.statusCode).json({
         code: inactiveError.code,
@@ -60,6 +61,7 @@ async function authenticateCustomer(req, res, next) {
     }
 
     req.customer = customer
+    req.accounts = accounts
     req.auth = decoded
     return next()
   } catch (error) {

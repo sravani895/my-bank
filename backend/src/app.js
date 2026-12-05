@@ -3,6 +3,7 @@ const cors = require('cors')
 const authRoutes = require('./routes/authRoutes')
 const accountRoutes = require('./routes/accountRoutes')
 const transferRoutes = require('./routes/transferRoutes')
+const otpRoutes = require('./routes/otpRoutes')
 
 function createApp() {
   const app = express()
@@ -22,6 +23,7 @@ function createApp() {
   app.use('/api/auth', authRoutes)
   app.use('/api/accounts', accountRoutes)
   app.use('/api/transfers', transferRoutes)
+  app.use('/api/otp', otpRoutes)
 
   app.use((_req, res) => {
     res.status(404).json({ message: 'Requested API route was not found.' })

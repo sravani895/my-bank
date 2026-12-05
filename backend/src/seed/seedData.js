@@ -1,5 +1,8 @@
 const bcrypt = require('bcryptjs')
 const { Customer } = require('../models/Customer')
+const { Account } = require('../models/Account')
+const { Transaction } = require('../models/Transaction')
+const { Beneficiary } = require('../models/Beneficiary')
 const { connectDatabase } = require('../config/db')
 
 const DEMO_CUSTOMERS = [
@@ -140,19 +143,80 @@ const DEMO_CUSTOMERS = [
 ]
 
 async function seedCustomers() {
-  for (const record of DEMO_CUSTOMERS) {
-    const existing = await Customer.findOne({ customerId: record.customerId })
-    if (existing) continue
+  // Remove legacy embedded accounts array if migrating from an earlier seed.
+  await Customer.collection.updateMany(
+    { accounts: { $exists: true } },
+    { $unset: { accounts: '' } }
+  )
 
-    const passwordHash = await bcrypt.hash(record.password, 10)
-    await Customer.create({
+  for (const record of DEMO_CUSTOMERS) {
+    const existingCustomer = await Customer.findOne({
       customerId: record.customerId,
-      passwordHash,
-      fullName: record.fullName,
-      email: record.email,
-      status: record.status,
-      accounts: record.accounts,
     })
+
+    if (!existingCustomer) {
+      const passwordHash = await bcrypt.hash(record.password, 10)
+      await Customer.create({
+        customerId: record.customerId,
+        passwordHash,
+        fullName: record.fullName,
+        email: record.email,
+        status: record.status,
+      })
+    }
+
+    for (const acc of record.accounts || []) {
+      const existingAccount = await Account.findOne({
+        accountNumber: acc.accountNumber,
+      })
+
+      if (!existingAccount) {
+        await Account.create({
+          customerId: record.customerId,
+          accountNumber: acc.accountNumber,
+          accountHolderName: acc.accountHolderName,
+          accountType: acc.accountType,
+          availableBalance: acc.availableBalance,
+          currency: acc.currency,
+          accountCreationDate: acc.accountCreationDate,
+          branch: acc.branch,
+          ifscCode: acc.ifscCode,
+          status: acc.status,
+        })
+      }
+
+      for (const tx of acc.transactions || []) {
+        const existingTx = await Transaction.findOne({ id: tx.id })
+        if (!existingTx) {
+          await Transaction.create({
+            id: tx.id,
+            customerId: record.customerId,
+            accountNumber: acc.accountNumber,
+            amount: tx.amount,
+            remarks: tx.remarks,
+            transactionDate: tx.transactionDate,
+            transactionType: tx.transactionType,
+          })
+        }
+      }
+
+      for (const ben of acc.beneficiaries || []) {
+        const existingBen = await Beneficiary.findOne({
+          accountNumber: acc.accountNumber,
+          destinationAccountNumber: ben.destinationAccountNumber,
+        })
+        if (!existingBen) {
+          await Beneficiary.create({
+            id: ben.id,
+            customerId: record.customerId,
+            accountNumber: acc.accountNumber,
+            destinationAccountNumber: ben.destinationAccountNumber,
+            beneficiaryName: ben.beneficiaryName,
+            bankName: ben.bankName,
+          })
+        }
+      }
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-function getInactiveAccountResponse(customer) {
+function getInactiveAccountResponse(customer, accounts = null) {
   if (!customer) {
     return null
   }
@@ -20,8 +20,12 @@ function getInactiveAccountResponse(customer) {
     }
   }
 
-  const accounts = Array.isArray(customer.accounts) ? customer.accounts : []
-  const hasActiveAccount = accounts.some((acc) => acc.status === 'Active')
+  const accountList = Array.isArray(accounts)
+    ? accounts
+    : Array.isArray(customer.accounts)
+      ? customer.accounts
+      : []
+  const hasActiveAccount = accountList.some((acc) => acc.status === 'Active')
 
   if (!hasActiveAccount) {
     return {

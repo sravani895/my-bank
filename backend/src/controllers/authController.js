@@ -1,20 +1,14 @@
 const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const { Customer } = require('../models/Customer')
+const { Account } = require('../models/Account')
 const { getInactiveAccountResponse } = require('../utils/accountStatus')
+const {
+  getHydratedAccounts,
+  toSafeCustomerProfile,
+} = require('../utils/customerHydrator')
 
 const CUSTOMER_ID_PATTERN = /^[A-Za-z0-9_-]{4,20}$/
-
-function toSafeCustomer(customer) {
-  if (typeof customer.toSafeObject === 'function') {
-    return customer.toSafeObject()
-  }
-  const safeCustomer = { ...customer }
-  delete safeCustomer.passwordHash
-  delete safeCustomer._id
-  delete safeCustomer.__v
-  return safeCustomer
-}
 
 async function loginCustomer(req, res, next) {
   try {
@@ -45,7 +39,8 @@ async function loginCustomer(req, res, next) {
       })
     }
 
-    const inactiveError = getInactiveAccountResponse(customer)
+    const accounts = await Account.find({ customerId: normalizedCustomerId })
+    const inactiveError = getInactiveAccountResponse(customer, accounts)
     if (inactiveError) {
       return res.status(inactiveError.statusCode).json({
         code: inactiveError.code,
@@ -69,13 +64,33 @@ async function loginCustomer(req, res, next) {
       { expiresIn: process.env.JWT_EXPIRES_IN || '1h' }
     )
 
+    const hydratedAccounts = await getHydratedAccounts(
+      customer.customerId,
+      accounts
+    )
+
     return res.status(200).json({
       token,
-      customer: toSafeCustomer(customer),
+      customer: toSafeCustomerProfile(customer, hydratedAccounts),
     })
   } catch (error) {
     return next(error)
   }
 }
 
-module.exports = { loginCustomer }
+async function getCurrentCustomer(req, res, next) {
+  try {
+    const hydratedAccounts = await getHydratedAccounts(
+      req.customer.customerId,
+      req.accounts
+    )
+
+    return res.status(200).json({
+      customer: toSafeCustomerProfile(req.customer, hydratedAccounts),
+    })
+  } catch (error) {
+    return next(error)
+  }
+}
+
+module.exports = { loginCustomer, getCurrentCustomer }

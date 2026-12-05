@@ -5,48 +5,52 @@ const bcrypt = require('bcryptjs')
 
 const { createApp } = require('../src/app')
 const { Customer } = require('../src/models/Customer')
+const { Account } = require('../src/models/Account')
+const { Beneficiary } = require('../src/models/Beneficiary')
 
-function buildMockCustomerDoc(overrides = {}) {
+function buildMockCustomer(overrides = {}) {
   const base = {
     customerId: 'CUST1001',
     passwordHash: bcrypt.hashSync('Password@123', 4),
     fullName: 'Aarav Sharma',
     email: 'aarav.sharma@example.com',
     status: 'Active',
-    accounts: [
-      {
-        accountNumber: '4092 8810 3471',
-        accountHolderName: 'Aarav Sharma',
-        accountType: 'Savings',
-        availableBalance: 248750.5,
-        currency: 'INR',
-        accountCreationDate: '2021-06-15',
-        branch: 'Mumbai Main Branch',
-        ifscCode: 'MYBK0001042',
-        status: 'Active',
-        transactions: [],
-        beneficiaries: [
-          {
-            id: 'BEN100',
-            destinationAccountNumber: '5184 2209 7612',
-            beneficiaryName: 'Priya Nair',
-            bankName: 'MyBank',
-          },
-        ],
-      },
-    ],
     ...overrides,
   }
 
   return {
     ...base,
     toSafeObject() {
-      const copy = { ...this }
-      delete copy.passwordHash
-      delete copy.toSafeObject
-      return copy
+      return {
+        customerId: this.customerId,
+        fullName: this.fullName,
+        email: this.email,
+        status: this.status,
+      }
     },
   }
+}
+
+function buildMockAccount(overrides = {}) {
+  const doc = {
+    customerId: 'CUST1001',
+    accountNumber: '4092 8810 3471',
+    accountHolderName: 'Aarav Sharma',
+    accountType: 'Savings',
+    availableBalance: 248750.5,
+    currency: 'INR',
+    accountCreationDate: '2021-06-15',
+    branch: 'Mumbai Main Branch',
+    ifscCode: 'MYBK0001042',
+    status: 'Active',
+    ...overrides,
+  }
+  doc.toPlainObject = function toPlainObject() {
+    const copy = { ...this }
+    delete copy.toPlainObject
+    return copy
+  }
+  return doc
 }
 
 describe('MyBank Auth & Inactive Account Login Flow', () => {
@@ -59,8 +63,7 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
     const app = createApp()
     server = http.createServer(app)
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const address = server.address()
-    baseUrl = `http://127.0.0.1:${address.port}`
+    baseUrl = `http://127.0.0.1:${server.address().port}`
   })
 
   after(async () => {
@@ -70,19 +73,23 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
 
   beforeEach(() => {
     mock.restoreAll()
+    mock.method(Beneficiary, 'find', async () => [])
   })
 
-  function mockCustomerLookup(customerDoc) {
+  function mockCustomerAndAccounts(customerDoc, accountDocs) {
     mock.method(Customer, 'findOne', () => {
       const queryResult = Promise.resolve(customerDoc)
       queryResult.select = () => Promise.resolve(customerDoc)
       return queryResult
     })
+    mock.method(Account, 'find', async () => accountDocs)
+    mock.method(Account, 'findOne', async ({ accountNumber }) =>
+      accountDocs.find((acc) => acc.accountNumber === accountNumber) || null
+    )
   }
 
   it('allows login and returns JWT when credentials are valid and account is Active', async () => {
-    const activeCustomer = buildMockCustomerDoc()
-    mockCustomerLookup(activeCustomer)
+    mockCustomerAndAccounts(buildMockCustomer(), [buildMockAccount()])
 
     const response = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -98,15 +105,18 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
     assert.ok(body.token)
     assert.equal(body.customer.customerId, 'CUST1001')
     assert.equal(body.customer.passwordHash, undefined)
+    assert.equal(body.customer.accounts.length, 1)
   })
 
   it('blocks login with 403 when customerId and password match but customer status is Inactive', async () => {
-    const inactiveCustomer = buildMockCustomerDoc({
-      customerId: 'CUST1003',
-      passwordHash: bcrypt.hashSync('Inactive@2026', 4),
-      status: 'Inactive',
-    })
-    mockCustomerLookup(inactiveCustomer)
+    mockCustomerAndAccounts(
+      buildMockCustomer({
+        customerId: 'CUST1003',
+        passwordHash: bcrypt.hashSync('Inactive@2026', 4),
+        status: 'Inactive',
+      }),
+      [buildMockAccount({ customerId: 'CUST1003', status: 'Inactive' })]
+    )
 
     const response = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -125,25 +135,9 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
   })
 
   it('blocks login with 403 when customer status is Active but all bank accounts are Inactive', async () => {
-    const customerWithOnlyInactiveAccounts = buildMockCustomerDoc({
-      status: 'Active',
-      accounts: [
-        {
-          accountNumber: '4092 8810 3471',
-          accountHolderName: 'Aarav Sharma',
-          accountType: 'Savings',
-          availableBalance: 1000,
-          currency: 'INR',
-          accountCreationDate: '2021-06-15',
-          branch: 'Mumbai Main Branch',
-          ifscCode: 'MYBK0001042',
-          status: 'Inactive',
-          transactions: [],
-          beneficiaries: [],
-        },
-      ],
-    })
-    mockCustomerLookup(customerWithOnlyInactiveAccounts)
+    mockCustomerAndAccounts(buildMockCustomer({ status: 'Active' }), [
+      buildMockAccount({ status: 'Inactive' }),
+    ])
 
     const response = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -161,12 +155,14 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
   })
 
   it('returns 401 instead of revealing inactive status when password is wrong', async () => {
-    const inactiveCustomer = buildMockCustomerDoc({
-      customerId: 'CUST1003',
-      passwordHash: bcrypt.hashSync('Inactive@2026', 4),
-      status: 'Inactive',
-    })
-    mockCustomerLookup(inactiveCustomer)
+    mockCustomerAndAccounts(
+      buildMockCustomer({
+        customerId: 'CUST1003',
+        passwordHash: bcrypt.hashSync('Inactive@2026', 4),
+        status: 'Inactive',
+      }),
+      [buildMockAccount({ customerId: 'CUST1003', status: 'Inactive' })]
+    )
 
     const response = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -185,8 +181,7 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
   })
 
   it('rejects protected API calls with 403 if customer becomes Inactive after token issuance', async () => {
-    const activeCustomer = buildMockCustomerDoc()
-    mockCustomerLookup(activeCustomer)
+    mockCustomerAndAccounts(buildMockCustomer(), [buildMockAccount()])
 
     const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -200,7 +195,10 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
     assert.ok(token)
 
     mock.restoreAll()
-    mockCustomerLookup(buildMockCustomerDoc({ status: 'Inactive' }))
+    mock.method(Beneficiary, 'find', async () => [])
+    mockCustomerAndAccounts(buildMockCustomer({ status: 'Inactive' }), [
+      buildMockAccount(),
+    ])
 
     const summaryRes = await fetch(
       `${baseUrl}/api/accounts/summary?customerId=CUST1001`,
@@ -215,45 +213,14 @@ describe('MyBank Auth & Inactive Account Login Flow', () => {
   })
 
   it('blocks fund transfers from an Inactive sub-account even when customer has another Active account', async () => {
-    const mixedCustomer = buildMockCustomerDoc({
-      status: 'Active',
-      accounts: [
-        {
-          accountNumber: '4092 8810 3471',
-          accountHolderName: 'Aarav Sharma',
-          accountType: 'Savings',
-          availableBalance: 248750.5,
-          currency: 'INR',
-          accountCreationDate: '2021-06-15',
-          branch: 'Mumbai Main Branch',
-          ifscCode: 'MYBK0001042',
-          status: 'Active',
-          transactions: [],
-          beneficiaries: [],
-        },
-        {
-          accountNumber: '4092 9904 1185',
-          accountHolderName: 'Aarav Sharma',
-          accountType: 'Current',
-          availableBalance: 50000,
-          currency: 'INR',
-          accountCreationDate: '2023-03-10',
-          branch: 'Mumbai Main Branch',
-          ifscCode: 'MYBK0001042',
-          status: 'Inactive',
-          transactions: [],
-          beneficiaries: [
-            {
-              id: 'BEN200',
-              destinationAccountNumber: '5184 3310 9044',
-              beneficiaryName: 'Priya Nair (Savings)',
-              bankName: 'MyBank',
-            },
-          ],
-        },
-      ],
-    })
-    mockCustomerLookup(mixedCustomer)
+    mockCustomerAndAccounts(buildMockCustomer(), [
+      buildMockAccount({ accountNumber: '4092 8810 3471', status: 'Active' }),
+      buildMockAccount({
+        accountNumber: '4092 9904 1185',
+        accountType: 'Current',
+        status: 'Inactive',
+      }),
+    ])
 
     const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',

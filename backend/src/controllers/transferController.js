@@ -1,4 +1,12 @@
-const { Customer } = require('../models/Customer')
+const { Account } = require('../models/Account')
+const { Transaction } = require('../models/Transaction')
+const { Beneficiary } = require('../models/Beneficiary')
+const { OtpChallenge } = require('../models/OtpChallenge')
+const { Transfer } = require('../models/Transfer')
+const {
+  getHydratedAccounts,
+  toSafeCustomerProfile,
+} = require('../utils/customerHydrator')
 
 async function completeFundTransfer(req, res, next) {
   try {
@@ -8,6 +16,7 @@ async function completeFundTransfer(req, res, next) {
       amount,
       remarks,
       otp,
+      transactionRef,
     } = req.body || {}
 
     const trimmedOtp = String(otp || '').trim()
@@ -17,8 +26,14 @@ async function completeFundTransfer(req, res, next) {
       })
     }
 
+    if (sourceAccountNumber === destinationAccountNumber) {
+      return res.status(400).json({
+        message: 'Source and destination accounts cannot be the same.',
+      })
+    }
+
     const numericAmount = Math.round(Number(amount) * 100) / 100
-    if (Number.isNaN(numericAmount) || numericAmount <= 0) {
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({
         message: 'Transfer amount must be greater than zero.',
       })
@@ -27,14 +42,16 @@ async function completeFundTransfer(req, res, next) {
     const trimmedRemarks = String(remarks || '').trim()
     if (!trimmedRemarks || trimmedRemarks.length > 120) {
       return res.status(400).json({
-        message: 'Comments / Remarks are required and must be 120 characters or fewer.',
+        message:
+          'Comments / Remarks are required and must be 120 characters or fewer.',
       })
     }
 
     const customer = req.customer
-    const sourceAccount = (customer.accounts || []).find(
-      (acc) => acc.accountNumber === sourceAccountNumber
-    )
+    const sourceAccount = await Account.findOne({
+      customerId: customer.customerId,
+      accountNumber: sourceAccountNumber,
+    })
 
     if (!sourceAccount) {
       return res.status(404).json({
@@ -56,9 +73,10 @@ async function completeFundTransfer(req, res, next) {
       })
     }
 
-    const beneficiary = (sourceAccount.beneficiaries || []).find(
-      (item) => item.destinationAccountNumber === destinationAccountNumber
-    )
+    const beneficiary = await Beneficiary.findOne({
+      accountNumber: sourceAccountNumber,
+      destinationAccountNumber,
+    })
 
     if (!beneficiary) {
       return res.status(404).json({
@@ -66,14 +84,44 @@ async function completeFundTransfer(req, res, next) {
       })
     }
 
+    if (transactionRef) {
+      const challenge = await OtpChallenge.findOne({
+        transactionRef: String(transactionRef).trim(),
+        email: customer.email,
+      })
+
+      if (!challenge || challenge.used) {
+        return res.status(400).json({
+          message: 'OTP challenge not found or already used.',
+        })
+      }
+
+      if (Date.now() > new Date(challenge.expiresAt).getTime()) {
+        return res.status(400).json({
+          message: 'OTP has expired. Please request a new OTP.',
+        })
+      }
+
+      if (challenge.otp !== trimmedOtp) {
+        return res.status(400).json({
+          message: 'Invalid OTP. The entered OTP does not match this transaction.',
+        })
+      }
+
+      challenge.used = true
+      await challenge.save()
+    }
+
     const today = new Date().toISOString().slice(0, 10)
     const txId = `TXN${Math.floor(10000 + Math.random() * 90000)}`
 
     sourceAccount.availableBalance =
       Math.round((sourceAccount.availableBalance - numericAmount) * 100) / 100
+    await sourceAccount.save()
 
-    sourceAccount.transactions.unshift({
+    await Transaction.create({
       id: txId,
+      customerId: customer.customerId,
       accountNumber: sourceAccount.accountNumber,
       amount: numericAmount,
       remarks: `To ${beneficiary.beneficiaryName} - ${trimmedRemarks}`,
@@ -81,61 +129,87 @@ async function completeFundTransfer(req, res, next) {
       transactionType: 'DR',
     })
 
-    await customer.save()
-
     let updatedBeneficiaryBalance = null
-    const recipientCustomer = await Customer.findOne({
-      'accounts.accountNumber': destinationAccountNumber,
+    const recipientAccount = await Account.findOne({
+      accountNumber: destinationAccountNumber,
     })
 
-    if (recipientCustomer) {
-      const recipientAccount = (recipientCustomer.accounts || []).find(
-        (acc) => acc.accountNumber === destinationAccountNumber
-      )
+    if (recipientAccount && recipientAccount.status === 'Active') {
+      recipientAccount.availableBalance =
+        Math.round((recipientAccount.availableBalance + numericAmount) * 100) /
+        100
+      await recipientAccount.save()
 
-      if (recipientAccount && recipientAccount.status === 'Active') {
-        recipientAccount.availableBalance =
-          Math.round((recipientAccount.availableBalance + numericAmount) * 100) /
-          100
-        recipientAccount.transactions.unshift({
-          id: `${txId}C`,
-          accountNumber: recipientAccount.accountNumber,
-          amount: numericAmount,
-          remarks: `From ${sourceAccount.accountHolderName} - ${trimmedRemarks}`,
-          transactionDate: today,
-          transactionType: 'CR',
-        })
-        await recipientCustomer.save()
-        updatedBeneficiaryBalance = recipientAccount.availableBalance
-      }
+      await Transaction.create({
+        id: `${txId}C`,
+        customerId: recipientAccount.customerId,
+        accountNumber: recipientAccount.accountNumber,
+        amount: numericAmount,
+        remarks: `From ${sourceAccount.accountHolderName} - ${trimmedRemarks}`,
+        transactionDate: today,
+        transactionType: 'CR',
+      })
+
+      updatedBeneficiaryBalance = recipientAccount.availableBalance
     }
 
-    const safeCustomer =
-      typeof customer.toSafeObject === 'function'
-        ? customer.toSafeObject()
-        : customer
+    await Transfer.create({
+      transactionId: txId,
+      customerId: customer.customerId,
+      sourceAccountNumber: sourceAccount.accountNumber,
+      sourceAccountType: sourceAccount.accountType,
+      destinationAccountNumber: beneficiary.destinationAccountNumber,
+      beneficiaryName: beneficiary.beneficiaryName,
+      bankName: beneficiary.bankName || 'MyBank',
+      amount: numericAmount,
+      currency: sourceAccount.currency || 'INR',
+      remarks: trimmedRemarks,
+      transactionDate: today,
+      updatedSourceBalance: sourceAccount.availableBalance,
+      updatedBeneficiaryBalance,
+    })
 
-    const plainBeneficiary =
-      typeof beneficiary.toObject === 'function'
-        ? beneficiary.toObject()
-        : { ...beneficiary }
+    const hydratedAccounts = await getHydratedAccounts(customer.customerId)
 
     return res.status(200).json({
       transactionId: txId,
       transactionDate: today,
       sourceAccountNumber: sourceAccount.accountNumber,
       sourceAccountType: sourceAccount.accountType,
-      beneficiary: plainBeneficiary,
+      beneficiary: {
+        id: beneficiary.id,
+        destinationAccountNumber: beneficiary.destinationAccountNumber,
+        beneficiaryName: beneficiary.beneficiaryName,
+        bankName: beneficiary.bankName,
+      },
       amount: numericAmount,
       currency: sourceAccount.currency || 'INR',
       remarks: trimmedRemarks,
       updatedSourceBalance: sourceAccount.availableBalance,
       updatedBeneficiaryBalance,
-      updatedCustomer: safeCustomer,
+      updatedCustomer: toSafeCustomerProfile(customer, hydratedAccounts),
     })
   } catch (error) {
     return next(error)
   }
 }
 
-module.exports = { completeFundTransfer }
+async function getTransferHistory(req, res, next) {
+  try {
+    const transfers = await Transfer.find({
+      customerId: req.customer.customerId,
+    })
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .lean()
+
+    return res.status(200).json({
+      customerId: req.customer.customerId,
+      transfers,
+    })
+  } catch (error) {
+    return next(error)
+  }
+}
+
+module.exports = { completeFundTransfer, getTransferHistory }
